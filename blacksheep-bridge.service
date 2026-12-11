@@ -1,5 +1,5 @@
 [Unit]
-Description=BlackSheep Bridge echo-only service
+Description=BlackSheep Bridge diagnostic service
 After=local-fs.target
 
 [Service]

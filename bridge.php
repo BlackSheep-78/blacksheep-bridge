@@ -1,5 +1,5 @@
 <?php
-// Echo-only prototype: no credentials, file access or command execution.
+// Echo-only prototype extended with authenticated fixed diagnostic commands.
 header('Cache-Control: no-store');
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
     header('Content-Type: text/html; charset=utf-8');
@@ -15,6 +15,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
 <li><a href="?test=echo&amp;message=Hello%20George">Echo “Hello George” through Python</a></li>
 <li><a href="?test=status">Check service health</a><br><small>Runs a complete echo round trip, rather than only checking whether a socket exists.</small></li></ul>
 <p><small>These tests do not execute commands or change settings. Existing JSON POST requests remain supported.</small></p>
+<form id="command-form"><h2>Authenticated POST test</h2>
+<label>Test token <input id="token" type="password" autocomplete="off" required></label>
+<label>Command <select id="command"><option>pwd</option><option>whoami</option><option>uname -s</option><option>python3 --version</option></select></label>
+<button type="submit">Run diagnostic command</button>
+<p><small>Token sent in X-Bridge-Token. HTTP test only: the token is not encrypted in transit. Commands are restricted to this list.</small></p></form>
 <section aria-live="polite" aria-busy="false" id="results"><h2>Test result</h2><p id="summary">Choose a test above.</p><ol id="steps"></ol><pre id="details" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></section>
 <script>
 const results = document.getElementById('results');
@@ -22,21 +27,33 @@ const summary = document.getElementById('summary');
 const steps = document.getElementById('steps');
 const details = document.getElementById('details');
 let running = false;
+document.getElementById('command-form').addEventListener('submit', event => {
+  event.preventDefault();
+  runTest('Command: ' + document.getElementById('command').value, window.location.pathname, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-Bridge-Token': document.getElementById('token').value},
+    body: JSON.stringify({operation: 'command', command: document.getElementById('command').value})
+  });
+});
 document.querySelectorAll('a[href^="?test="]').forEach(link => {
-  link.addEventListener('click', async event => {
+  link.addEventListener('click', event => {
     event.preventDefault();
+    runTest(link.textContent, link.getAttribute('href'), {});
+  });
+});
+async function runTest(label, url, options) {
     if (running) return;
     running = true;
     results.setAttribute('aria-busy', 'true');
-    summary.textContent = 'Running: ' + link.textContent;
+    summary.textContent = 'Running: ' + label;
     steps.replaceChildren();
     details.textContent = '';
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const response = await fetch(link.getAttribute('href'), {cache: 'no-store', signal: controller.signal});
+      const response = await fetch(url, {...options, cache: 'no-store', signal: controller.signal});
       const data = await response.json();
-      summary.textContent = response.ok && data.ok === true ? 'Passed: ' + link.textContent : 'Failed: ' + (data.error || 'HTTP ' + response.status);
+      summary.textContent = response.ok && data.ok === true ? 'Passed: ' + label : 'Failed: ' + (data.error || 'HTTP ' + response.status);
       if (Array.isArray(data.trace)) data.trace.forEach(step => {
         const item = document.createElement('li');
         item.textContent = (step.ok ? 'Passed: ' : 'Failed: ') + step.step.replaceAll('_', ' ');
@@ -50,8 +67,7 @@ document.querySelectorAll('a[href^="?test="]').forEach(link => {
       results.setAttribute('aria-busy', 'false');
       running = false;
     }
-  });
-});
+}
 </script></body></html>
 HTML;
     exit;
@@ -81,6 +97,15 @@ if ($diagnostic) {
     }
     $data = array('message' => isset($_GET['message']) ? $_GET['message'] : 'Bridge health check');
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $expected = @file_get_contents('/etc/blacksheep-bridge/token');
+    if ($expected === false || trim($expected) === '') {
+        fail_bridge(503, 'Bridge token is not configured');
+    }
+    $provided = isset($_SERVER['HTTP_X_BRIDGE_TOKEN']) ? $_SERVER['HTTP_X_BRIDGE_TOKEN'] : '';
+    if (!is_string($provided) || !hash_equals(trim($expected), $provided)) {
+        fail_bridge(401, 'Missing or invalid bridge token');
+    }
+    trace_bridge('token_validated');
     $raw = file_get_contents('php://input', false, null, 0, 8193);
     if ($raw === false || strlen($raw) > 8192) {
         fail_bridge(413, 'Request too large');
@@ -90,10 +115,26 @@ if ($diagnostic) {
     header('Allow: GET, POST');
     fail_bridge(405, 'Use GET for diagnostics or POST with a JSON message');
 }
-if (!is_array($data) || !isset($data['message']) || !is_string($data['message']) || strlen($data['message']) > 1000) {
-    fail_bridge(400, 'Provide a message string of at most 1000 bytes');
+if (!is_array($data)) {
+    fail_bridge(400, 'Provide a JSON object');
 }
-$request = json_encode(array('operation' => 'echo', 'message' => $data['message'])) . "\n";
+$operation = isset($data['operation']) ? $data['operation'] : 'echo';
+if ($diagnostic || $operation === 'echo') {
+    if (!isset($data['message']) || !is_string($data['message']) || strlen($data['message']) > 1000) {
+        fail_bridge(400, 'Provide a message string of at most 1000 bytes');
+    }
+    $payload = array('operation' => 'echo', 'message' => $data['message']);
+} elseif ($operation === 'command') {
+    if (!isset($data['command']) || !is_string($data['command']) || strlen($data['command']) > 1000) {
+        fail_bridge(400, 'Provide a command string of at most 1000 bytes');
+    }
+    $payload = array('operation' => 'command', 'command' => $data['command']);
+} else {
+    fail_bridge(400, 'Unknown operation');
+}
+$encoded = json_encode($payload);
+if ($encoded === false) fail_bridge(400, 'Invalid text encoding');
+$request = $encoded . "\n";
 trace_bridge('message_validated');
 $socket = @stream_socket_client('unix:///run/blacksheep-bridge/bridge.sock', $errno, $errstr, 3);
 if (!$socket) {
@@ -132,4 +173,6 @@ if ($diagnostic) {
     echo json_encode($reply, JSON_PRETTY_PRINT);
     exit;
 }
-echo $response;
+if (isset($reply['ok']) && $reply['ok'] === false) http_response_code(422);
+$reply['trace'] = $trace;
+echo json_encode($reply, JSON_PRETTY_PRINT);

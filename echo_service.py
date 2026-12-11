@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""Local echo-only bridge. No shell or command execution."""
+"""Local echo and fixed diagnostic command bridge. No shell execution."""
 import json
 import os
 import socket
 import socketserver
 import stat
+import subprocess
 from pathlib import Path
 
 SOCKET = Path(os.environ.get("BRIDGE_SOCKET", "/run/blacksheep-bridge/bridge.sock"))
 LIMIT = 8192
+COMMANDS = {
+    "pwd": ["/usr/bin/pwd"],
+    "whoami": ["/usr/bin/whoami"],
+    "uname -s": ["/usr/bin/uname", "-s"],
+    "python3 --version": ["/usr/bin/python3", "--version"],
+}
+
 
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
@@ -18,15 +26,35 @@ class Handler(socketserver.StreamRequestHandler):
             if len(raw) > LIMIT or not raw.endswith(b"\n"):
                 raise ValueError("Request too large or incomplete")
             data = json.loads(raw)
-            if not isinstance(data, dict) or data.get("operation") != "echo":
-                raise ValueError("Only the echo operation is supported")
-            message = data.get("message", "")
-            if not isinstance(message, str) or len(message) > 1000:
-                raise ValueError("Message must be a string of at most 1000 characters")
-            result = {"ok": True, "service": "blacksheep-bridge-python", "message": message}
-        except (ValueError, socket.timeout):
-            result = {"ok": False, "error": "Invalid echo request"}
-        self.wfile.write(json.dumps(result).encode() + b"\n")
+            if not isinstance(data, dict):
+                raise ValueError("Invalid request")
+            operation = data.get("operation", "echo")
+            if operation == "echo":
+                message = data.get("message", "")
+                if not isinstance(message, str) or len(message) > 1000:
+                    raise ValueError("Invalid message")
+                result = {"ok": True, "service": "blacksheep-bridge-python", "message": message}
+            elif operation == "command":
+                command = data.get("command")
+                if not isinstance(command, str) or command not in COMMANDS:
+                    result = {"ok": False, "error": "Command not supported", "allowed_commands": list(COMMANDS)}
+                else:
+                    completed = subprocess.run(COMMANDS[command], shell=False,
+                        cwd=str(Path(__file__).resolve().parent), stdin=subprocess.DEVNULL,
+                        capture_output=True, text=True, timeout=2,
+                        env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+                    result = {"ok": completed.returncode == 0, "service": "blacksheep-bridge-python",
+                        "operation": "command", "command": command,
+                        "stdout": completed.stdout, "stderr": completed.stderr,
+                        "exit_code": completed.returncode}
+            else:
+                raise ValueError("Unknown operation")
+        except (ValueError, socket.timeout, OSError, subprocess.TimeoutExpired):
+            result = {"ok": False, "error": "Invalid request or diagnostic command failed"}
+        try:
+            self.wfile.write(json.dumps(result).encode() + b"\n")
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # A socket-only probe can disconnect without waiting for a response.
 
 if __name__ == "__main__":
     # systemd creates the runtime directory. Refuse to replace an unexpected file.

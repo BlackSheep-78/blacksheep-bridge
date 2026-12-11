@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ubuntu installer for the echo-only prototype. No remote command execution.
+# Ubuntu installer for echo and authenticated fixed diagnostic commands.
 set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { echo 'Run this script as root on the Ubuntu server.'; exit 1; }
 SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -59,6 +59,7 @@ chmod 0700 "$BACKUP"
 [[ ! -e "$LEGACY" ]] || cp -a "$LEGACY" "$BACKUP/legacy-bridge.php"
 conf_enabled=0
 [[ ! -e "$ENABLED" && ! -L "$ENABLED" ]] || conf_enabled=1
+token_created=0
 legacy_removed=0
 was_active=0; was_enabled=0
 systemctl is-active --quiet blacksheep-bridge.service && was_active=1
@@ -77,6 +78,7 @@ rollback() {
       cp -a "$BACKUP/legacy-bridge.php" "$LEGACY"
     fi
     if apache2ctl -t; then systemctl reload apache2; fi
+    if (( token_created )); then rm -f /etc/blacksheep-bridge/token; rmdir /etc/blacksheep-bridge 2>/dev/null || true; fi
     systemctl stop blacksheep-bridge.service
     if [[ -f "$BACKUP/echo_service.py" ]]; then cp -a "$BACKUP/echo_service.py" "$APP/echo_service.py"; else rm -f "$APP/echo_service.py"; fi
     if [[ -f "$BACKUP/blacksheep-bridge.service" ]]; then cp -a "$BACKUP/blacksheep-bridge.service" "$UNIT"; else rm -f "$UNIT"; fi
@@ -93,6 +95,14 @@ if ! id blacksheep-bridge >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid www-data blacksheep-bridge
 fi
 changed=1
+[[ ! -L /etc/blacksheep-bridge && ! -L /etc/blacksheep-bridge/token ]]
+install -d -o root -g www-data -m 0750 /etc/blacksheep-bridge
+if [[ ! -e /etc/blacksheep-bridge/token ]]; then
+  token_created=1
+  printf '%s\n' '0732' > /etc/blacksheep-bridge/token
+fi
+chown root:www-data /etc/blacksheep-bridge/token
+chmod 0640 /etc/blacksheep-bridge/token
 install -d -o root -g root -m 0755 "$APP"
 install -o root -g root -m 0644 "$SOURCE/echo_service.py" "$APP/echo_service.py"
 install -o root -g root -m 0644 "$SOURCE/blacksheep-bridge.service" "$UNIT"
@@ -132,6 +142,7 @@ apache2ctl -t
 systemctl reload apache2
 curl --fail --silent --show-error --max-time 10 --noproxy '*' \
   -H 'Host: blacksheep-node-c04fe.com' -H 'Content-Type: application/json' \
+  -H "X-Bridge-Token: $(cat /etc/blacksheep-bridge/token)" \
   --data '{"message":"HTTP installation test"}' \
   http://127.0.0.1/openai/bridge > "$BACKUP/http-response.json"
 python3 - "$BACKUP/http-response.json" <<'PY'
@@ -162,6 +173,28 @@ assert r.get('ok') is True and r.get('service')=='blacksheep-bridge-python',r
 assert r['trace'][-1]['step']=='python_echo_verified',r
 print('PASS: clean route, menu, PHP test and full Python diagnostic trace')
 CHECK
+python3 - <<'AUTH'
+import json,urllib.request,urllib.error
+from pathlib import Path
+url='http://127.0.0.1/openai/bridge'
+token=Path('/etc/blacksheep-bridge/token').read_text().strip()
+def post(value):
+    headers={'Host':'blacksheep-node-c04fe.com','Content-Type':'application/json'}
+    if value is not None: headers['X-Bridge-Token']=value
+    req=urllib.request.Request(url,data=json.dumps({'operation':'command','command':'whoami'}).encode(),headers=headers)
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req,timeout=10) as r: return r.status,json.load(r)
+    except urllib.error.HTTPError as e: return e.code,json.load(e)
+for value in (None, token+'-wrong'):
+    status,data=post(value)
+    assert status==401 and not data['ok'],(status,data)
+status,data=post(token)
+assert status==200 and data['ok'] and data['exit_code']==0,data
+assert data['stdout'].strip()=='blacksheep-bridge',data
+assert any(s['step']=='token_validated' for s in data['trace']),data
+print('PASS: missing/wrong tokens rejected; correct token executes whoami as service user')
+AUTH
 systemctl enable blacksheep-bridge.service
 # Remove only the recognized legacy file after all new-route checks pass.
 if [[ -f "$LEGACY" ]]; then
@@ -171,4 +204,4 @@ if [[ -f "$LEGACY" ]]; then
 fi
 trap - ERR
 echo "Echo bridge installed and enabled at boot. Backups: $BACKUP"
-echo 'Echo only. HTTPS, authentication and command execution are not installed.'
+echo 'Fixed diagnostic commands only. POST token enabled. HTTPS is not installed.'
