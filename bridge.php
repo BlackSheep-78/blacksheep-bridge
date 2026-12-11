@@ -14,7 +14,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
 <li><a href="?test=chain">Test the full chain</a><br><small>PHP → socket → Python → response → verified echo.</small></li>
 <li><a href="?test=echo&amp;message=Hello%20George">Echo “Hello George” through Python</a></li>
 <li><a href="?test=status">Check service health</a><br><small>Runs a complete echo round trip, rather than only checking whether a socket exists.</small></li></ul>
-<p><small>These tests do not execute commands or change settings. Existing JSON POST requests remain supported.</small></p></body></html>
+<p><small>These tests do not execute commands or change settings. Existing JSON POST requests remain supported.</small></p>
+<section aria-live="polite" aria-busy="false" id="results"><h2>Test result</h2><p id="summary">Choose a test above.</p><ol id="steps"></ol><pre id="details" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></section>
+<script>
+const results = document.getElementById('results');
+const summary = document.getElementById('summary');
+const steps = document.getElementById('steps');
+const details = document.getElementById('details');
+let running = false;
+document.querySelectorAll('a[href^="?test="]').forEach(link => {
+  link.addEventListener('click', async event => {
+    event.preventDefault();
+    if (running) return;
+    running = true;
+    results.setAttribute('aria-busy', 'true');
+    summary.textContent = 'Running: ' + link.textContent;
+    steps.replaceChildren();
+    details.textContent = '';
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(link.getAttribute('href'), {cache: 'no-store', signal: controller.signal});
+      const data = await response.json();
+      summary.textContent = response.ok && data.ok === true ? 'Passed: ' + link.textContent : 'Failed: ' + (data.error || 'HTTP ' + response.status);
+      if (Array.isArray(data.trace)) data.trace.forEach(step => {
+        const item = document.createElement('li');
+        item.textContent = (step.ok ? 'Passed: ' : 'Failed: ') + step.step.replaceAll('_', ' ');
+        steps.appendChild(item);
+      });
+      details.textContent = JSON.stringify(data, null, 2);
+    } catch (error) {
+      summary.textContent = error.name === 'AbortError' ? 'Test timed out. The menu is ready to try again.' : 'Could not read the test response: ' + error.message;
+    } finally {
+      clearTimeout(timeout);
+      results.setAttribute('aria-busy', 'false');
+      running = false;
+    }
+  });
+});
+</script></body></html>
 HTML;
     exit;
 }
@@ -43,11 +81,11 @@ if ($diagnostic) {
     }
     $data = array('message' => isset($_GET['message']) ? $_GET['message'] : 'Bridge health check');
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
-$raw = file_get_contents('php://input', false, null, 0, 8193);
-if ($raw === false || strlen($raw) > 8192) {
-    fail_bridge(413, 'Request too large');
-}
-$data = json_decode($raw, true);
+    $raw = file_get_contents('php://input', false, null, 0, 8193);
+    if ($raw === false || strlen($raw) > 8192) {
+        fail_bridge(413, 'Request too large');
+    }
+    $data = json_decode($raw, true);
 } else {
     header('Allow: GET, POST');
     fail_bridge(405, 'Use GET for diagnostics or POST with a JSON message');

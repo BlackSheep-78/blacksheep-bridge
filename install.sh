@@ -6,11 +6,23 @@ SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 WEBROOT=/var/www/projects/blacksheep-systems
 APP=/opt/blacksheep-bridge
 UNIT=/etc/systemd/system/blacksheep-bridge.service
-DEST="$WEBROOT/bridge/bridge.php"
+DEST="$WEBROOT/openai/bridge.php"
+LEGACY="$WEBROOT/bridge/bridge.php"
+CONF=/etc/apache2/conf-available/blacksheep-bridge.conf
+ENABLED=/etc/apache2/conf-enabled/blacksheep-bridge.conf
 for f in bridge.php echo_service.py blacksheep-bridge.service; do
   [[ -f "$SOURCE/$f" ]] || { echo "Missing source file: $f"; exit 1; }
 done
-[[ -d "$WEBROOT" && ! -L "$WEBROOT/bridge" && ! -L "$DEST" ]] || { echo 'Unexpected web directory or symlink; stopping.'; exit 1; }
+[[ -d "$WEBROOT" && ! -L "$WEBROOT/bridge" && ! -L "$WEBROOT/openai" && ! -L "$DEST" && ! -L "$LEGACY" && ! -L "$CONF" ]] || { echo 'Unexpected web directory or symlink; stopping.'; exit 1; }
+if [[ -f "$LEGACY" ]]; then
+  python3 - "$LEGACY" <<'CHECK'
+from pathlib import Path
+import sys
+text=Path(sys.argv[1]).read_text()
+if 'unix:///run/blacksheep-bridge/bridge.sock' not in text or 'Echo-only prototype' not in text:
+    raise SystemExit('Old bridge file is not recognized; refusing to remove it.')
+CHECK
+fi
 [[ -d /run/systemd/system ]] || { echo 'This installer requires systemd.'; exit 1; }
 packages=()
 command -v python3 >/dev/null || packages+=(python3)
@@ -20,6 +32,15 @@ if (( ${#packages[@]} )); then
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
 fi
+# Refuse to overwrite unrelated files at the new managed locations.
+python3 - "$DEST" "$CONF" <<'CHECK'
+from pathlib import Path
+import sys
+for name,marker in ((sys.argv[1], 'Echo-only prototype'), (sys.argv[2], 'Managed by blacksheep-bridge/install.sh')):
+    p=Path(name)
+    if p.exists() and (not p.is_file() or marker not in p.read_text()):
+        raise SystemExit('Unrecognized file at managed destination: ' + name)
+CHECK
 getent group www-data >/dev/null
 id www-data >/dev/null
 php -l "$SOURCE/bridge.php"
@@ -34,6 +55,11 @@ chmod 0700 "$BACKUP"
 [[ ! -e "$DEST" ]] || cp -a "$DEST" "$BACKUP/bridge.php"
 [[ ! -e "$APP/echo_service.py" ]] || cp -a "$APP/echo_service.py" "$BACKUP/echo_service.py"
 [[ ! -e "$UNIT" ]] || cp -a "$UNIT" "$BACKUP/blacksheep-bridge.service"
+[[ ! -e "$CONF" ]] || cp -a "$CONF" "$BACKUP/apache.conf"
+[[ ! -e "$LEGACY" ]] || cp -a "$LEGACY" "$BACKUP/legacy-bridge.php"
+conf_enabled=0
+[[ ! -e "$ENABLED" && ! -L "$ENABLED" ]] || conf_enabled=1
+legacy_removed=0
 was_active=0; was_enabled=0
 systemctl is-active --quiet blacksheep-bridge.service && was_active=1
 systemctl is-enabled --quiet blacksheep-bridge.service && was_enabled=1
@@ -44,6 +70,13 @@ rollback() {
   set +e
   if (( changed )); then
     if [[ -f "$BACKUP/bridge.php" ]]; then cp -a "$BACKUP/bridge.php" "$DEST"; else rm -f "$DEST"; fi
+    if [[ -f "$BACKUP/apache.conf" ]]; then cp -a "$BACKUP/apache.conf" "$CONF"; else rm -f "$CONF"; fi
+    if (( ! conf_enabled )); then a2disconf blacksheep-bridge >/dev/null; fi
+    if (( legacy_removed )); then
+      install -d -m 0755 "$WEBROOT/bridge"
+      cp -a "$BACKUP/legacy-bridge.php" "$LEGACY"
+    fi
+    if apache2ctl -t; then systemctl reload apache2; fi
     systemctl stop blacksheep-bridge.service
     if [[ -f "$BACKUP/echo_service.py" ]]; then cp -a "$BACKUP/echo_service.py" "$APP/echo_service.py"; else rm -f "$APP/echo_service.py"; fi
     if [[ -f "$BACKUP/blacksheep-bridge.service" ]]; then cp -a "$BACKUP/blacksheep-bridge.service" "$UNIT"; else rm -f "$UNIT"; fi
@@ -83,19 +116,59 @@ with socket.socket(socket.AF_UNIX) as s:
     assert reply.get('ok') is True and reply.get('message')=='Socket installation test',reply
 print('PASS: Python service reachable as Apache user')
 PY
-install -d -o root -g root -m 0755 "$WEBROOT/bridge"
+install -d -o root -g root -m 0755 "$WEBROOT/openai"
 install -o root -g root -m 0644 "$SOURCE/bridge.php" "$DEST"
+cat > "$CONF" <<'APACHE'
+# Managed by blacksheep-bridge/install.sh. One public route, one PHP file.
+AliasMatch "^/openai/bridge$" "/var/www/projects/blacksheep-systems/openai/bridge.php"
+<Directory "/var/www/projects/blacksheep-systems/openai">
+    Require all granted
+    Options -Indexes
+</Directory>
+APACHE
+chmod 0644 "$CONF"
+a2enconf blacksheep-bridge >/dev/null
+apache2ctl -t
+systemctl reload apache2
 curl --fail --silent --show-error --max-time 10 --noproxy '*' \
   -H 'Host: blacksheep-node-c04fe.com' -H 'Content-Type: application/json' \
   --data '{"message":"HTTP installation test"}' \
-  http://127.0.0.1/bridge/bridge.php > "$BACKUP/http-response.json"
+  http://127.0.0.1/openai/bridge > "$BACKUP/http-response.json"
 python3 - "$BACKUP/http-response.json" <<'PY'
 import json,sys
 with open(sys.argv[1]) as f: r=json.load(f)
 assert r.get('ok') is True and r.get('service')=='blacksheep-bridge-python' and r.get('message')=='HTTP installation test',r
 print('PASS: Apache -> PHP -> Python -> JSON response')
 PY
+curl --fail --silent --show-error --max-time 10 --noproxy '*' \
+  -H 'Host: blacksheep-node-c04fe.com' \
+  http://127.0.0.1/openai/bridge > "$BACKUP/menu.html"
+curl --fail --silent --show-error --max-time 10 --noproxy '*' \
+  -H 'Host: blacksheep-node-c04fe.com' \
+  'http://127.0.0.1/openai/bridge?test=php' > "$BACKUP/php.json"
+curl --fail --silent --show-error --max-time 10 --noproxy '*' \
+  -H 'Host: blacksheep-node-c04fe.com' \
+  'http://127.0.0.1/openai/bridge?test=chain' > "$BACKUP/chain.json"
+python3 - "$BACKUP" <<'CHECK'
+from pathlib import Path
+import json,sys
+p=Path(sys.argv[1])
+menu=(p/'menu.html').read_text()
+assert '<h1>Bridge diagnostics</h1>' in menu and 'await fetch(' in menu, 'Menu missing'
+r=json.loads((p/'php.json').read_text())
+assert r.get('ok') is True and r.get('service')=='blacksheep-bridge-php',r
+r=json.loads((p/'chain.json').read_text())
+assert r.get('ok') is True and r.get('service')=='blacksheep-bridge-python',r
+assert r['trace'][-1]['step']=='python_echo_verified',r
+print('PASS: clean route, menu, PHP test and full Python diagnostic trace')
+CHECK
 systemctl enable blacksheep-bridge.service
+# Remove only the recognized legacy file after all new-route checks pass.
+if [[ -f "$LEGACY" ]]; then
+  legacy_removed=1
+  rm -- "$LEGACY"
+  rmdir -- "$WEBROOT/bridge" 2>/dev/null || true
+fi
 trap - ERR
 echo "Echo bridge installed and enabled at boot. Backups: $BACKUP"
 echo 'Echo only. HTTPS, authentication and command execution are not installed.'
