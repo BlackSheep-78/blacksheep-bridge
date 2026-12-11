@@ -1,0 +1,25 @@
+[Unit]
+Description=BlackSheep Bridge echo-only service
+After=local-fs.target
+
+[Service]
+Type=simple
+User=blacksheep-bridge
+Group=www-data
+RuntimeDirectory=blacksheep-bridge
+RuntimeDirectoryMode=0750
+ExecStart=/usr/bin/python3 -u /opt/blacksheep-bridge/echo_service.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX
+UMask=0007
+MemoryMax=64M
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target
