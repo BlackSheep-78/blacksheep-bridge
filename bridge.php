@@ -1,30 +1,73 @@
 <?php
 // Echo-only prototype: no credentials, file access or command execution.
-header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
-function fail_bridge($status, $message) {
-    http_response_code($status);
-    echo json_encode(array('ok' => false, 'error' => $message));
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
+    header('Content-Type: text/html; charset=utf-8');
+    echo <<<'HTML'
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blacksheep Bridge Diagnostics</title>
+<style>body{font:18px system-ui;max-width:760px;margin:40px auto;padding:0 20px;background:#10202c;color:#eef6fa}a{color:#65dfce}li{margin:20px 0}small{color:#b9c9d3}</style></head>
+<body><h1>Bridge diagnostics</h1><p>Choose a read-only test. Each response lists the completed steps; an error identifies where the test stopped.</p>
+<ul><li><a href="?test=php">Test PHP only</a><br><small>Confirms this PHP page executes. Does not contact Python.</small></li>
+<li><a href="?test=socket">Test Python socket connectivity</a><br><small>Checks whether PHP can connect to the service socket. Does not verify Python's response.</small></li>
+<li><a href="?test=chain">Test the full chain</a><br><small>PHP → socket → Python → response → verified echo.</small></li>
+<li><a href="?test=echo&amp;message=Hello%20George">Echo “Hello George” through Python</a></li>
+<li><a href="?test=status">Check service health</a><br><small>Runs a complete echo round trip, rather than only checking whether a socket exists.</small></li></ul>
+<p><small>These tests do not execute commands or change settings. Existing JSON POST requests remain supported.</small></p></body></html>
+HTML;
     exit;
 }
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    header('Allow: POST');
-    fail_bridge(405, 'Send a POST request with a JSON message');
+header('Content-Type: application/json; charset=utf-8');
+$trace = array(array('step' => 'php_reached', 'ok' => true));
+function trace_bridge($step) {
+    global $trace;
+    $trace[] = array('step' => $step, 'ok' => true);
 }
+function fail_bridge($status, $message) {
+    global $trace;
+    http_response_code($status);
+    echo json_encode(array('ok' => false, 'error' => $message, 'trace' => $trace), JSON_PRETTY_PRINT);
+    exit;
+}
+$diagnostic = $_SERVER['REQUEST_METHOD'] === 'GET';
+if ($diagnostic) {
+    $test = isset($_GET['test']) ? $_GET['test'] : 'chain';
+    if (!is_string($test) || !in_array($test, array('php', 'socket', 'chain', 'ping', 'status', 'echo'), true)) {
+        fail_bridge(400, 'Unknown test. Use php, socket, chain, ping, status or echo');
+    }
+    trace_bridge('request_validated');
+    if ($test === 'php') {
+        echo json_encode(array('ok' => true, 'service' => 'blacksheep-bridge-php', 'scope' => 'PHP only; Python not tested', 'trace' => $trace), JSON_PRETTY_PRINT);
+        exit;
+    }
+    $data = array('message' => isset($_GET['message']) ? $_GET['message'] : 'Bridge health check');
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $raw = file_get_contents('php://input', false, null, 0, 8193);
 if ($raw === false || strlen($raw) > 8192) {
     fail_bridge(413, 'Request too large');
 }
 $data = json_decode($raw, true);
+} else {
+    header('Allow: GET, POST');
+    fail_bridge(405, 'Use GET for diagnostics or POST with a JSON message');
+}
 if (!is_array($data) || !isset($data['message']) || !is_string($data['message']) || strlen($data['message']) > 1000) {
     fail_bridge(400, 'Provide a message string of at most 1000 bytes');
 }
 $request = json_encode(array('operation' => 'echo', 'message' => $data['message'])) . "\n";
+trace_bridge('message_validated');
 $socket = @stream_socket_client('unix:///run/blacksheep-bridge/bridge.sock', $errno, $errstr, 3);
 if (!$socket) {
     fail_bridge(503, 'Echo service unavailable');
 }
 stream_set_timeout($socket, 5);
+trace_bridge('python_socket_connected');
+if ($diagnostic && $test === 'socket') {
+    fclose($socket);
+    echo json_encode(array('ok' => true, 'scope' => 'Socket connectivity only; Python response not tested', 'trace' => $trace), JSON_PRETTY_PRINT);
+    exit;
+}
 $offset = 0;
 while ($offset < strlen($request)) {
     $written = fwrite($socket, substr($request, $offset));
@@ -34,9 +77,21 @@ while ($offset < strlen($request)) {
     }
     $offset += $written;
 }
+trace_bridge('request_sent_to_python');
 $response = fgets($socket, 16384);
 fclose($socket);
 if ($response === false || substr($response, -1) !== "\n" || !is_array(json_decode($response, true))) {
     fail_bridge(502, 'Invalid response from echo service');
+}
+trace_bridge('python_response_received');
+$reply = json_decode($response, true);
+if ($diagnostic) {
+    if (!isset($reply['ok'], $reply['service'], $reply['message']) || $reply['ok'] !== true || $reply['service'] !== 'blacksheep-bridge-python' || $reply['message'] !== $data['message']) {
+        fail_bridge(502, 'Python echo verification failed');
+    }
+    trace_bridge('python_echo_verified');
+    $reply['trace'] = $trace;
+    echo json_encode($reply, JSON_PRETTY_PRINT);
+    exit;
 }
 echo $response;
