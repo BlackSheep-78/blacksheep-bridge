@@ -86,7 +86,7 @@ def call(suffix='',data=None,key=None):
  except urllib.error.HTTPError as e:return e.code,e.headers.get_content_type(),e.read().decode()
 status,kind,text=call();d=json.loads(text)
 assert status==200 and kind=='application/json' and d['api']=='Blacksheep Bridge',d
-assert d['requests'][2]['actions']==['pull','install','status'],d
+assert d['requests'][2]['actions']==['pull','install','status','projects'],d
 assert token not in text,'Discovery exposed credential'
 status,kind,text=call('?view=html')
 assert status==200 and kind=='text/html' and '<h1>Bridge diagnostics</h1>' in text

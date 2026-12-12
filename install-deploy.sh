@@ -21,10 +21,22 @@ install -d -o root -g root -m 0755 "$SOURCE/var" "$SOURCE/var/run"
 install -d -o root -g www-data -m 0750 "$SOURCE/var/run/deploy"
 install -d -o root -g root -m 0700 "$SOURCE/var/config" "$SOURCE/var/jobs"
 python3 - "$SOURCE" "$ORIGIN" "$BRANCH" <<'PY'
-import json,sys
+import json,sys,subprocess,re
 from pathlib import Path
+root=Path(sys.argv[1]).parent
+projects={}
+def git(path,*args):
+ return subprocess.check_output(['/usr/bin/git','-c','core.hooksPath=/dev/null','-C',str(path),*args],text=True,timeout=30).strip()
+for path in sorted(root.iterdir()):
+ if path.name=='secrets' or path.is_symlink() or not path.is_dir() or not (path/'.git').exists():continue
+ if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*',path.name):raise SystemExit('Unsupported project name: '+path.name)
+ if git(path,'rev-parse','--show-toplevel')!=str(path):raise SystemExit('Unexpected Git root: '+path.name)
+ projects[path.name]={'repository':str(path),'origin':git(path,'remote','get-url','origin'),'branch':git(path,'symbolic-ref','--short','HEAD')}
+if 'blacksheep-bridge' not in projects:raise SystemExit('Bridge registry entry missing')
+config=dict(projects['blacksheep-bridge'],projects=projects)
 p=Path(sys.argv[1])/'var/config/deploy.json'
-p.write_text(json.dumps(dict(zip(('repository','origin','branch'),sys.argv[1:]))));p.chmod(0o600)
+tmp=p.with_suffix('.tmp');tmp.write_text(json.dumps(config));tmp.chmod(0o600);tmp.replace(p)
+print('Registered repositories: '+', '.join(projects))
 PY
 # The bridge installer validates PHP/templates and configures the public route.
 bash "$SOURCE/install-bridge.sh"

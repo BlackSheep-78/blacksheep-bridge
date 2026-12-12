@@ -24,12 +24,12 @@ if (!is_string($bridgeView) || !in_array($bridgeView, array('json', 'html'), tru
 // The same operation lists drive discovery and request validation.
 const ALLOW_HTTP_DEPLOYMENT = true; // Temporary prototype setting; disable after HTTPS setup.
 $bridgeTests = array('php', 'socket', 'chain', 'ping', 'status', 'echo');
-$bridgeActions = array('pull', 'install', 'status');
+$bridgeActions = array('pull', 'install', 'status', 'projects');
 $bridgeCommands = array('pwd', 'whoami', 'uname -s', 'python3 --version');
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
     header('Content-Type: application/json; charset=utf-8');
     bridge_respond(array(
-        'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.1',
+        'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.2',
         'description' => 'Discover supported requests here. Supply credentials only in the documented headers.',
         'links' => array('self' => '/openai/bridge', 'html' => '/openai/bridge?view=html'),
         'authentication' => array('type' => 'shared_token', 'diagnostic_header' => 'X-Bridge-Token',
@@ -48,9 +48,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
                 'example' => array('operation' => 'command', 'command' => 'whoami')),
             array('method' => 'POST', 'content_type' => 'application/json', 'header' => 'X-Bridge-Deploy-Token',
                 'actions' => $bridgeActions,
-                'parameters' => array('pull' => array('action' => 'pull'),
-                    'install' => array('action' => 'install', 'commit' => 'Required: full 40-character commit hash from successful pull'),
-                    'status' => array('action' => 'status', 'job_id' => 'Required: 32-character job ID from pull/install')),
+                'project_selection' => array('parameter' => 'project', 'default' => 'blacksheep-bridge',
+                    'discovery' => array('action' => 'projects'),
+                    'description' => 'Authenticate and request projects for current registered names, branches and supported actions. Secrets is not a project.'),
+                'parameters' => array('projects' => array('action' => 'projects'),
+                    'pull' => array('action' => 'pull', 'project' => 'Registered name returned by projects'),
+                    'install' => array('action' => 'install', 'project' => 'blacksheep-bridge only', 'commit' => 'Required: full 40-character commit hash from successful pull'),
+                    'status' => array('action' => 'status', 'project' => 'Same project used to submit the job', 'job_id' => 'Required: 32-character job ID from pull/install')),
                 'workflow' => array('Submit pull; receive job_id', 'Poll status until succeeded',
                     'Submit install with returned commit; receive job_id', 'Poll status until succeeded and health_check is passed'),
                 'job_states' => array('queued', 'running', 'succeeded', 'failed', 'interrupted'))
@@ -91,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     if ($rawDeploy === false || strlen($rawDeploy) > 4096) fail_bridge(413, 'Request too large');
     $deploy = json_decode($rawDeploy, true);
     if (!is_array($deploy) || !isset($deploy['action']) || !in_array($deploy['action'], $bridgeActions, true)) {
-        fail_bridge(400, 'Use pull, install or status');
+        fail_bridge(400, 'Use projects, pull, install or status');
     }
     $worker = @stream_socket_client('unix:///srv/apps/blacksheep-bridge/var/run/deploy/deploy.sock', $errno, $errstr, 3);
     if (!$worker) fail_bridge(503, 'Deployment manager unavailable');

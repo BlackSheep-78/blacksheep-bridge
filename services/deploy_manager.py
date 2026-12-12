@@ -77,7 +77,7 @@ class Manager:
         with self.guard:
             if self.active:
                 raise ValueError('Another deployment job is running')
-            job = {'job_id': uuid.uuid4().hex, 'action': op, 'state': 'queued', 'created_at': time.time()}
+            job = {'job_id': uuid.uuid4().hex, 'project': self.config.get('project', 'blacksheep-bridge'), 'action': op, 'state': 'queued', 'created_at': time.time()}
             if op == 'install':
                 job['requested_commit'] = commit
             self.save(job)
@@ -145,6 +145,39 @@ class Manager:
             with self.guard:
                 self.active = None
 
+class Registry:
+    """Explicit project registry generated locally by bootstrap, not client-supplied paths."""
+    def __init__(self, config, state, root='/srv/apps'):
+        self.managers = {}
+        root = Path(root).resolve()
+        entries = config.get('projects') or {'blacksheep-bridge': config}
+        for name, entry in entries.items():
+            if not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name):
+                raise ValueError('Invalid registered project name')
+            raw = Path(entry['repository'])
+            if raw.is_symlink() or raw.resolve() != root / name:
+                raise ValueError('Project must be a direct non-symlink checkout under apps')
+            entry = dict(entry, project=name)
+            self.managers[name] = Manager(entry, state)
+        if 'blacksheep-bridge' not in self.managers:
+            raise ValueError('Bridge must be registered')
+
+    def request(self, data):
+        if data.get('action') == 'projects':
+            return {'ok': True, 'default_project': 'blacksheep-bridge', 'projects': [
+                {'project': name, 'branch': manager.config['branch'],
+                 'actions': ['pull', 'install', 'status'] if name == 'blacksheep-bridge' else ['pull', 'status']}
+                for name, manager in sorted(self.managers.items())]}
+        project = data.get('project', 'blacksheep-bridge')
+        if not isinstance(project, str) or project not in self.managers:
+            raise ValueError('Unknown project; request action=projects for registered names')
+        if data.get('action') == 'install' and project != 'blacksheep-bridge':
+            raise ValueError('Install is configured only for blacksheep-bridge; other projects support pull/status')
+        reply = self.managers[project].request(data)
+        if data.get('action') == 'status' and reply.get('job', {}).get('project', 'blacksheep-bridge') != project:
+            raise ValueError('Job belongs to a different project')
+        return dict(reply, project=project)
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.request.settimeout(5)
@@ -169,7 +202,7 @@ if __name__ == '__main__':
         if not stat.S_ISSOCK(sock.lstat().st_mode):
             raise RuntimeError('Unexpected socket path')
         sock.unlink()
-    manager = Manager(config, '/srv/apps/blacksheep-bridge/var/jobs')
+    manager = Registry(config, '/srv/apps/blacksheep-bridge/var/jobs')
     with socketserver.ThreadingUnixStreamServer(str(sock), Handler) as server:
         os.chmod(sock, 0o660)
         server.manager = manager

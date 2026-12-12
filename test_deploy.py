@@ -88,3 +88,43 @@ class Tests(unittest.TestCase):
         self.assertEqual(json.loads((self.manager.state/('a'*32+'.json')).read_text())['state'],'interrupted')
 
 if __name__=='__main__': unittest.main()
+
+class RegistryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.config={'projects':{name:{'repository':str(self.root/name),'origin':'https://example.invalid/'+name+'.git','branch':'main'} for name in ('blacksheep-bridge','blacksheep-systems','speakify')}}
+        self.registry=m.Registry(self.config,self.root/'jobs',root=self.root)
+
+    def test_lists_three_projects_without_credentials_or_paths(self):
+        result=self.registry.request({'action':'projects'})
+        self.assertEqual(len(result['projects']),3)
+        self.assertNotIn('origin',json.dumps(result))
+        self.assertNotIn(str(self.root),json.dumps(result))
+        self.assertEqual(result['projects'][2]['actions'],['pull','status'])
+
+    def test_unknown_and_path_projects_rejected(self):
+        for project in ('../secrets','secrets','/root/projects',[],None):
+            with self.assertRaises(ValueError):self.registry.request({'action':'pull','project':project})
+
+    def test_nonbridge_install_rejected(self):
+        with self.assertRaises(ValueError):self.registry.request({'action':'install','project':'speakify','commit':'a'*40})
+
+    def test_selects_correct_manager_and_retains_default(self):
+        from unittest.mock import Mock
+        bridge=Mock();bridge.request.return_value={'ok':True,'job_id':'x'}
+        other=Mock();other.request.return_value={'ok':True,'job_id':'y'}
+        self.registry.managers={'blacksheep-bridge':bridge,'speakify':other}
+        self.assertEqual(self.registry.request({'action':'pull'})['project'],'blacksheep-bridge')
+        self.assertEqual(self.registry.request({'action':'pull','project':'speakify'})['job_id'],'y')
+        other.request.assert_called_once_with({'action':'pull','project':'speakify'})
+
+    def test_mismatched_job_project_rejected(self):
+        from unittest.mock import Mock
+        manager=Mock();manager.request.return_value={'ok':True,'job':{'project':'blacksheep-bridge'}}
+        self.registry.managers['speakify']=manager
+        with self.assertRaises(ValueError):self.registry.request({'action':'status','project':'speakify','job_id':'a'*32})
+
+    def test_outside_root_registry_rejected(self):
+        self.config['projects']['speakify']['repository']='/tmp/outside'
+        with self.assertRaises(ValueError):m.Registry(self.config,self.root/'jobs',root=self.root)
