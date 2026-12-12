@@ -135,7 +135,7 @@ if ($diagnostic) {
     }
     $data = array('message' => isset($_GET['message']) ? $_GET['message'] : 'Bridge health check');
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $expected = @file_get_contents('/etc/blacksheep-bridge/token');
+    $expected = @file_get_contents('/etc/blacksheep-bridge/deploy-token');
     if ($expected === false || trim($expected) === '') {
         fail_bridge(503, 'Bridge token is not configured');
     }

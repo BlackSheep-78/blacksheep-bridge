@@ -78,7 +78,7 @@ rollback() {
       cp -a "$BACKUP/legacy-bridge.php" "$LEGACY"
     fi
     if apache2ctl -t; then systemctl reload apache2; fi
-    if (( token_created )); then rm -f /etc/blacksheep-bridge/token; rmdir /etc/blacksheep-bridge 2>/dev/null || true; fi
+    if (( token_created )); then rm -f /etc/blacksheep-bridge/deploy-token; rmdir /etc/blacksheep-bridge 2>/dev/null || true; fi
     systemctl stop blacksheep-bridge.service
     if [[ -f "$BACKUP/diagnostic_service.py" ]]; then cp -a "$BACKUP/diagnostic_service.py" "$APP/diagnostic_service.py"; else rm -f "$APP/diagnostic_service.py"; fi
     if [[ -f "$BACKUP/blacksheep-bridge.service" ]]; then cp -a "$BACKUP/blacksheep-bridge.service" "$UNIT"; else rm -f "$UNIT"; fi
@@ -95,14 +95,14 @@ if ! id blacksheep-bridge >/dev/null 2>&1; then
   useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid www-data blacksheep-bridge
 fi
 changed=1
-[[ ! -L /etc/blacksheep-bridge && ! -L /etc/blacksheep-bridge/token ]]
+[[ ! -L /etc/blacksheep-bridge && ! -L /etc/blacksheep-bridge/deploy-token ]]
 install -d -o root -g www-data -m 0750 /etc/blacksheep-bridge
-if [[ ! -e /etc/blacksheep-bridge/token ]]; then
+if [[ ! -e /etc/blacksheep-bridge/deploy-token ]]; then
   token_created=1
-  printf '%s\n' '0732' > /etc/blacksheep-bridge/token
+  python3 -c 'import secrets; print(secrets.token_hex(32))' > /etc/blacksheep-bridge/deploy-token
 fi
-chown root:www-data /etc/blacksheep-bridge/token
-chmod 0640 /etc/blacksheep-bridge/token
+chown root:www-data /etc/blacksheep-bridge/deploy-token
+chmod 0640 /etc/blacksheep-bridge/deploy-token
 install -d -o root -g root -m 0755 "$APP"
 install -o root -g root -m 0644 "$SOURCE/diagnostic_service.py" "$APP/diagnostic_service.py"
 install -o root -g root -m 0644 "$SOURCE/blacksheep-bridge.service" "$UNIT"
@@ -142,7 +142,7 @@ apache2ctl -t
 systemctl reload apache2
 curl --fail --silent --show-error --max-time 10 --noproxy '*' \
   -H 'Host: blacksheep-node-c04fe.com' -H 'Content-Type: application/json' \
-  -H "X-Bridge-Token: $(cat /etc/blacksheep-bridge/token)" \
+  -H "X-Bridge-Token: $(cat /etc/blacksheep-bridge/deploy-token)" \
   --data '{"message":"HTTP installation test"}' \
   http://127.0.0.1/openai/bridge > "$BACKUP/http-response.json"
 python3 - "$BACKUP/http-response.json" <<'PY'
@@ -177,7 +177,7 @@ python3 - <<'AUTH'
 import json,urllib.request,urllib.error
 from pathlib import Path
 url='http://127.0.0.1/openai/bridge'
-token=Path('/etc/blacksheep-bridge/token').read_text().strip()
+token=Path('/etc/blacksheep-bridge/deploy-token').read_text().strip()
 def post(value):
     headers={'Host':'blacksheep-node-c04fe.com','Content-Type':'application/json'}
     if value is not None: headers['X-Bridge-Token']=value
@@ -205,3 +205,6 @@ fi
 trap - ERR
 echo "Echo bridge installed and enabled at boot. Backups: $BACKUP"
 echo 'Fixed diagnostic commands only. POST token enabled. HTTPS is not installed.'
+
+# Both diagnostic and deployment requests now use the same credential.
+rm -f /etc/blacksheep-bridge/token

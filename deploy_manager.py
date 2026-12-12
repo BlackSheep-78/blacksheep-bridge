@@ -88,7 +88,7 @@ class Manager:
     def health(self):
         # Request the public PHP route locally; token stays in a root-readable file.
         import urllib.request
-        token = Path('/etc/blacksheep-bridge/token').read_text().strip()
+        token = Path('/etc/blacksheep-bridge/deploy-token').read_text().strip()
         req = urllib.request.Request('http://127.0.0.1/openai/bridge',
             data=b'{"operation":"echo","message":"Deployment health check"}',
             headers={'Host': 'blacksheep-node-c04fe.com', 'Content-Type': 'application/json', 'X-Bridge-Token': token})
