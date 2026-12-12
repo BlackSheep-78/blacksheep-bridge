@@ -1,14 +1,13 @@
 [Unit]
-Description=BlackSheep Bridge diagnostic service
+Description=Blacksheep Bridge diagnostics
 After=local-fs.target
-
 [Service]
 Type=simple
 User=blacksheep-bridge
 Group=www-data
-RuntimeDirectory=blacksheep-bridge
-RuntimeDirectoryMode=0750
-ExecStart=/usr/bin/python3 -u /opt/blacksheep-bridge/diagnostic_service.py
+WorkingDirectory=/srv/apps/blacksheep-bridge
+ExecStart=/usr/bin/python3 -u /srv/apps/blacksheep-bridge/services/diagnostic_service.py
+ReadWritePaths=/srv/apps/blacksheep-bridge/var/run/diagnostic
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true
@@ -20,6 +19,5 @@ RestrictAddressFamilies=AF_UNIX
 UMask=0007
 MemoryMax=64M
 TasksMax=16
-
 [Install]
 WantedBy=multi-user.target

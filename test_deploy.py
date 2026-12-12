@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-spec=importlib.util.spec_from_file_location('deploy', Path(__file__).with_name('deploy_manager.py'))
+spec=importlib.util.spec_from_file_location('deploy', Path(__file__).parent / 'services' / 'deploy_manager.py')
 m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 
 class Manager(m.Manager):

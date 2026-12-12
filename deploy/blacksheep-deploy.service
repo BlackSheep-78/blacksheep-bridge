@@ -1,0 +1,17 @@
+[Unit]
+Description=Blacksheep fixed-repository deployment executor
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+User=root
+Group=www-data
+WorkingDirectory=/srv/apps/blacksheep-bridge
+ExecStart=/usr/bin/python3 -u /srv/apps/blacksheep-bridge/services/deploy_manager.py
+Restart=on-failure
+RestartSec=2
+UMask=0007
+TimeoutStopSec=620
+KillMode=mixed
+[Install]
+WantedBy=multi-user.target

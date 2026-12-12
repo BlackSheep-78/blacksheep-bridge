@@ -88,7 +88,7 @@ class Manager:
     def health(self):
         # Request the public PHP route locally; token stays in a root-readable file.
         import urllib.request
-        token = Path('/etc/blacksheep-bridge/deploy-token').read_text().strip()
+        token = Path('/srv/apps/secrets/blacksheep-bridge/token').read_text().strip()
         req = urllib.request.Request('http://127.0.0.1/openai/bridge',
             data=b'{"operation":"echo","message":"Deployment health check"}',
             headers={'Host': 'blacksheep-node-c04fe.com', 'Content-Type': 'application/json', 'X-Bridge-Token': token})
@@ -162,14 +162,14 @@ class Handler(socketserver.StreamRequestHandler):
 
 if __name__ == '__main__':
     os.umask(0o007)
-    config = json.loads(Path('/etc/blacksheep-bridge/deploy.json').read_text())
-    sock = Path('/run/blacksheep-deploy/deploy.sock')
+    config = json.loads(Path('/srv/apps/blacksheep-bridge/var/config/deploy.json').read_text())
+    sock = Path('/srv/apps/blacksheep-bridge/var/run/deploy/deploy.sock')
     if sock.exists():
         import stat
         if not stat.S_ISSOCK(sock.lstat().st_mode):
             raise RuntimeError('Unexpected socket path')
         sock.unlink()
-    manager = Manager(config, '/var/lib/blacksheep-deploy')
+    manager = Manager(config, '/srv/apps/blacksheep-bridge/var/jobs')
     with socketserver.ThreadingUnixStreamServer(str(sock), Handler) as server:
         os.chmod(sock, 0o660)
         server.manager = manager

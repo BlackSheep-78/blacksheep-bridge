@@ -1,0 +1,206 @@
+<?php
+// Echo-only prototype extended with authenticated fixed diagnostic commands.
+header('Cache-Control: no-store');
+$bridgeView = isset($_GET['view']) ? $_GET['view'] : 'json';
+unset($_GET['view']);
+function bridge_respond($response) {
+    global $bridgeView;
+    $responseJson = json_encode($response, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    if ($bridgeView === 'html') {
+        header('Content-Type: text/html; charset=utf-8');
+        require dirname(__DIR__) . '/templates/response.php';
+    } else {
+        header('Content-Type: application/json; charset=utf-8');
+        echo $responseJson;
+    }
+}
+if (!is_string($bridgeView) || !in_array($bridgeView, array('json', 'html'), true)) {
+    $bridgeView = 'json';
+    http_response_code(400);
+    bridge_respond(array('ok' => false, 'error' => 'Use view=json or view=html'));
+    exit;
+}
+
+// The same operation lists drive discovery and request validation.
+const ALLOW_HTTP_DEPLOYMENT = true; // Temporary prototype setting; disable after HTTPS setup.
+$bridgeTests = array('php', 'socket', 'chain', 'ping', 'status', 'echo');
+$bridgeActions = array('pull', 'install', 'status');
+$bridgeCommands = array('pwd', 'whoami', 'uname -s', 'python3 --version');
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
+    header('Content-Type: application/json; charset=utf-8');
+    bridge_respond(array(
+        'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.1',
+        'description' => 'Discover supported requests here. Supply credentials only in the documented headers.',
+        'links' => array('self' => '/openai/bridge', 'html' => '/openai/bridge?view=html'),
+        'authentication' => array('type' => 'shared_token', 'diagnostic_header' => 'X-Bridge-Token',
+            'deployment_header' => 'X-Bridge-Deploy-Token', 'same_token' => true),
+        'transport' => array('https_required_for_deployment' => !ALLOW_HTTP_DEPLOYMENT,
+            'http_deployment' => ALLOW_HTTP_DEPLOYMENT ? 'temporarily_enabled' : 'disabled'),
+        'diagnostics' => array('method' => 'GET', 'authentication_required' => false,
+            'parameter' => 'test', 'allowed_values' => $bridgeTests,
+            'example' => '/openai/bridge?test=chain', 'message' => 'Optional string, at most 1000 bytes for echo/chain/status/ping'),
+        'requests' => array(
+            array('method' => 'POST', 'content_type' => 'application/json', 'header' => 'X-Bridge-Token',
+                'operation' => 'echo', 'required' => array('message' => 'String, at most 1000 bytes'),
+                'example' => array('operation' => 'echo', 'message' => 'Hello')),
+            array('method' => 'POST', 'content_type' => 'application/json', 'header' => 'X-Bridge-Token',
+                'operation' => 'command', 'required' => array('command' => $bridgeCommands),
+                'example' => array('operation' => 'command', 'command' => 'whoami')),
+            array('method' => 'POST', 'content_type' => 'application/json', 'header' => 'X-Bridge-Deploy-Token',
+                'actions' => $bridgeActions,
+                'parameters' => array('pull' => array('action' => 'pull'),
+                    'install' => array('action' => 'install', 'commit' => 'Required: full 40-character commit hash from successful pull'),
+                    'status' => array('action' => 'status', 'job_id' => 'Required: 32-character job ID from pull/install')),
+                'workflow' => array('Submit pull; receive job_id', 'Poll status until succeeded',
+                    'Submit install with returned commit; receive job_id', 'Poll status until succeeded and health_check is passed'),
+                'job_states' => array('queued', 'running', 'succeeded', 'failed', 'interrupted'))
+        ),
+        'errors' => array('400' => 'Invalid request', '401' => 'Missing or invalid token',
+            '403' => 'HTTPS required when HTTP deployment disabled', '405' => 'Unsupported method',
+            '413' => 'Request too large', '422' => 'Deployment worker rejected request',
+            '502' => 'Invalid backend response', '503' => 'Backend or token configuration unavailable'),
+        'next' => 'Choose a documented request. For deployment, submit pull then poll its job status before installing.'
+    ));
+    exit;
+}
+header('Content-Type: application/json; charset=utf-8');
+$trace = array(array('step' => 'php_reached', 'ok' => true));
+function trace_bridge($step) {
+    global $trace;
+    $trace[] = array('step' => $step, 'ok' => true);
+}
+function fail_bridge($status, $message) {
+    global $trace;
+    http_response_code($status);
+    bridge_respond(array('ok' => false, 'error' => $message, 'trace' => $trace));
+    exit;
+}
+// Deployment uses its own header and an independent worker, with the same shared token.
+// Temporary development setting requested by the server owner. Set false once HTTPS is configured.
+// HTTP exposes the deployment token in transit; token authentication remains required below.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLOY_TOKEN'])) {
+    if (!ALLOW_HTTP_DEPLOYMENT && (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off')) {
+        fail_bridge(403, 'Deployment requests require HTTPS');
+    }
+    $expectedDeploy = @file_get_contents('/srv/apps/secrets/blacksheep-bridge/token');
+    $providedDeploy = $_SERVER['HTTP_X_BRIDGE_DEPLOY_TOKEN'];
+    if ($expectedDeploy === false || trim($expectedDeploy) === '' || !hash_equals(trim($expectedDeploy), $providedDeploy)) {
+        fail_bridge(401, 'Invalid deployment token');
+    }
+    $rawDeploy = file_get_contents('php://input', false, null, 0, 4097);
+    if ($rawDeploy === false || strlen($rawDeploy) > 4096) fail_bridge(413, 'Request too large');
+    $deploy = json_decode($rawDeploy, true);
+    if (!is_array($deploy) || !isset($deploy['action']) || !in_array($deploy['action'], $bridgeActions, true)) {
+        fail_bridge(400, 'Use pull, install or status');
+    }
+    $worker = @stream_socket_client('unix:///srv/apps/blacksheep-bridge/var/run/deploy/deploy.sock', $errno, $errstr, 3);
+    if (!$worker) fail_bridge(503, 'Deployment manager unavailable');
+    stream_set_timeout($worker, 5);
+    $wire = json_encode($deploy) . "\n";
+    $offset = 0;
+    while ($offset < strlen($wire)) {
+        $n = fwrite($worker, substr($wire, $offset));
+        if ($n === false || $n === 0) fail_bridge(502, 'Deployment request failed');
+        $offset += $n;
+    }
+    $response = fgets($worker, 16384);
+    fclose($worker);
+    $result = $response === false ? null : json_decode($response, true);
+    if (!is_array($result)) fail_bridge(502, 'Invalid deployment response');
+    if (isset($result['ok']) && $result['ok'] === false) http_response_code(422);
+    bridge_respond($result);
+    exit;
+}
+
+$diagnostic = $_SERVER['REQUEST_METHOD'] === 'GET';
+if ($diagnostic) {
+    $test = isset($_GET['test']) ? $_GET['test'] : 'chain';
+    if (!is_string($test) || !in_array($test, $bridgeTests, true)) {
+        fail_bridge(400, 'Unknown test. Use php, socket, chain, ping, status or echo');
+    }
+    trace_bridge('request_validated');
+    if ($test === 'php') {
+        bridge_respond(array('ok' => true, 'service' => 'blacksheep-bridge-php', 'scope' => 'PHP only; Python not tested', 'trace' => $trace));
+        exit;
+    }
+    $data = array('message' => isset($_GET['message']) ? $_GET['message'] : 'Bridge health check');
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $expected = @file_get_contents('/srv/apps/secrets/blacksheep-bridge/token');
+    if ($expected === false || trim($expected) === '') {
+        fail_bridge(503, 'Bridge token is not configured');
+    }
+    $provided = isset($_SERVER['HTTP_X_BRIDGE_TOKEN']) ? $_SERVER['HTTP_X_BRIDGE_TOKEN'] : '';
+    if (!is_string($provided) || !hash_equals(trim($expected), $provided)) {
+        fail_bridge(401, 'Missing or invalid bridge token');
+    }
+    trace_bridge('token_validated');
+    $raw = file_get_contents('php://input', false, null, 0, 8193);
+    if ($raw === false || strlen($raw) > 8192) {
+        fail_bridge(413, 'Request too large');
+    }
+    $data = json_decode($raw, true);
+} else {
+    header('Allow: GET, POST');
+    fail_bridge(405, 'Use GET for diagnostics or POST with a JSON message');
+}
+if (!is_array($data)) {
+    fail_bridge(400, 'Provide a JSON object');
+}
+$operation = isset($data['operation']) ? $data['operation'] : 'echo';
+if ($diagnostic || $operation === 'echo') {
+    if (!isset($data['message']) || !is_string($data['message']) || strlen($data['message']) > 1000) {
+        fail_bridge(400, 'Provide a message string of at most 1000 bytes');
+    }
+    $payload = array('operation' => 'echo', 'message' => $data['message']);
+} elseif ($operation === 'command') {
+    if (!isset($data['command']) || !is_string($data['command']) || strlen($data['command']) > 1000 || !in_array($data['command'], $bridgeCommands, true)) {
+        fail_bridge(400, 'Provide a command string of at most 1000 bytes');
+    }
+    $payload = array('operation' => 'command', 'command' => $data['command']);
+} else {
+    fail_bridge(400, 'Unknown operation');
+}
+$encoded = json_encode($payload);
+if ($encoded === false) fail_bridge(400, 'Invalid text encoding');
+$request = $encoded . "\n";
+trace_bridge('message_validated');
+$socket = @stream_socket_client('unix:///srv/apps/blacksheep-bridge/var/run/diagnostic/bridge.sock', $errno, $errstr, 3);
+if (!$socket) {
+    fail_bridge(503, 'Echo service unavailable');
+}
+stream_set_timeout($socket, 5);
+trace_bridge('python_socket_connected');
+if ($diagnostic && $test === 'socket') {
+    fclose($socket);
+    bridge_respond(array('ok' => true, 'scope' => 'Socket connectivity only; Python response not tested', 'trace' => $trace));
+    exit;
+}
+$offset = 0;
+while ($offset < strlen($request)) {
+    $written = fwrite($socket, substr($request, $offset));
+    if ($written === false || $written === 0) {
+        fclose($socket);
+        fail_bridge(502, 'Could not send request to echo service');
+    }
+    $offset += $written;
+}
+trace_bridge('request_sent_to_python');
+$response = fgets($socket, 16384);
+fclose($socket);
+if ($response === false || substr($response, -1) !== "\n" || !is_array(json_decode($response, true))) {
+    fail_bridge(502, 'Invalid response from echo service');
+}
+trace_bridge('python_response_received');
+$reply = json_decode($response, true);
+if ($diagnostic) {
+    if (!isset($reply['ok'], $reply['service'], $reply['message']) || $reply['ok'] !== true || $reply['service'] !== 'blacksheep-bridge-python' || $reply['message'] !== $data['message']) {
+        fail_bridge(502, 'Python echo verification failed');
+    }
+    trace_bridge('python_echo_verified');
+    $reply['trace'] = $trace;
+    bridge_respond($reply);
+    exit;
+}
+if (isset($reply['ok']) && $reply['ok'] === false) http_response_code(422);
+$reply['trace'] = $trace;
+bridge_respond($reply);

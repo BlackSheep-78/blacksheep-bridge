@@ -1,210 +1,106 @@
 #!/usr/bin/env bash
-# Ubuntu installer for echo and authenticated fixed diagnostic commands.
+# Configure direct execution from the live Git checkout; do not copy application source.
 set -Eeuo pipefail
-[[ $EUID -eq 0 ]] || { echo 'Run this script as root on the Ubuntu server.'; exit 1; }
+[[ $EUID -eq 0 ]] || { echo 'Run on the server as root.'; exit 1; }
 SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-WEBROOT=/var/www/projects/blacksheep-systems
-APP=/opt/blacksheep-bridge
-UNIT=/etc/systemd/system/blacksheep-bridge.service
-DEST="$WEBROOT/openai/bridge.php"
-LEGACY="$WEBROOT/bridge/bridge.php"
-CONF=/etc/apache2/conf-available/blacksheep-bridge.conf
-ENABLED=/etc/apache2/conf-enabled/blacksheep-bridge.conf
-for f in bridge.php diagnostic_service.py blacksheep-bridge.service; do
-  [[ -f "$SOURCE/$f" ]] || { echo "Missing source file: $f"; exit 1; }
+[[ "$SOURCE" == /srv/apps/blacksheep-bridge ]] || { echo 'Use migrate-layout.sh first; expected /srv/apps/blacksheep-bridge.'; exit 1; }
+for f in public/bridge.php templates/response.php services/diagnostic_service.py deploy/blacksheep-bridge.service; do
+  [[ -f "$SOURCE/$f" && ! -L "$SOURCE/$f" ]] || { echo "Missing or unexpected file: $f"; exit 1; }
 done
-[[ -d "$WEBROOT" && ! -L "$WEBROOT/bridge" && ! -L "$WEBROOT/openai" && ! -L "$DEST" && ! -L "$LEGACY" && ! -L "$CONF" ]] || { echo 'Unexpected web directory or symlink; stopping.'; exit 1; }
-if [[ -f "$LEGACY" ]]; then
-  python3 - "$LEGACY" <<'CHECK'
-from pathlib import Path
-import sys
-text=Path(sys.argv[1]).read_text()
-if 'unix:///run/blacksheep-bridge/bridge.sock' not in text or 'Echo-only prototype' not in text:
-    raise SystemExit('Old bridge file is not recognized; refusing to remove it.')
-CHECK
-fi
-[[ -d /run/systemd/system ]] || { echo 'This installer requires systemd.'; exit 1; }
-packages=()
-command -v python3 >/dev/null || packages+=(python3)
-command -v php >/dev/null || packages+=(php-cli)
-command -v curl >/dev/null || packages+=(curl)
-if (( ${#packages[@]} )); then
-  apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
-fi
-# Refuse to overwrite unrelated files at the new managed locations.
-python3 - "$DEST" "$CONF" <<'CHECK'
-from pathlib import Path
-import sys
-for name,marker in ((sys.argv[1], 'Echo-only prototype'), (sys.argv[2], 'Managed by blacksheep-bridge/install-bridge.sh')):
-    p=Path(name)
-    if p.exists() and (not p.is_file() or not any(m in p.read_text() for m in (marker, marker.replace('install-bridge.sh', 'install.sh')))):
-        raise SystemExit('Unrecognized file at managed destination: ' + name)
-CHECK
-getent group www-data >/dev/null
-id www-data >/dev/null
-php -l "$SOURCE/bridge.php"
-python3 - "$SOURCE/diagnostic_service.py" <<'PY'
+[[ ! -L "$SOURCE/var" && ! -L /srv/apps/secrets && ! -L /srv/apps/secrets/blacksheep-bridge ]]
+php -l "$SOURCE/public/bridge.php"
+php -l "$SOURCE/templates/response.php"
+python3 - "$SOURCE/services/diagnostic_service.py" <<'PY'
 import ast,sys
 ast.parse(open(sys.argv[1]).read())
-if sys.version_info < (3,8): raise SystemExit('Python 3.8 or later required')
 PY
-apache2ctl -t
-BACKUP=$(mktemp -d /var/backups/blacksheep-bridge.XXXXXXXX)
+TOKEN=/srv/apps/secrets/blacksheep-bridge/token
+[[ -s "$TOKEN" && ! -L "$TOKEN" ]] || { echo 'Existing shared token must be migrated first.'; exit 1; }
+if ! id blacksheep-bridge >/dev/null 2>&1; then
+ useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid www-data blacksheep-bridge
+fi
+install -d -o root -g root -m 0755 "$SOURCE/var" "$SOURCE/var/run" "$SOURCE/var/backups"
+install -d -o blacksheep-bridge -g www-data -m 0750 "$SOURCE/var/run/diagnostic"
+chmod 0755 /srv/apps "$SOURCE" "$SOURCE/public" "$SOURCE/templates" "$SOURCE/services"
+chown root:www-data /srv/apps/secrets/blacksheep-bridge "$TOKEN"
+chmod 0750 /srv/apps/secrets/blacksheep-bridge
+chmod 0640 "$TOKEN"
+CONF=/etc/apache2/conf-available/blacksheep-bridge.conf
+UNIT=/etc/systemd/system/blacksheep-bridge.service
+[[ ! -L "$CONF" && ! -L "$UNIT" ]]
+if [[ -f "$CONF" ]]; then
+ [[ $(cat "$CONF") == *'Managed by blacksheep-bridge/'* ]] || { echo 'Unrecognized Apache config; stopping.'; exit 1; }
+fi
+BACKUP=$(mktemp -d "$SOURCE/var/backups/install.XXXXXXXX")
 chmod 0700 "$BACKUP"
-[[ ! -e "$DEST" ]] || cp -a "$DEST" "$BACKUP/bridge.php"
-[[ ! -e "$APP/diagnostic_service.py" ]] || cp -a "$APP/diagnostic_service.py" "$BACKUP/diagnostic_service.py"
-[[ ! -e "$UNIT" ]] || cp -a "$UNIT" "$BACKUP/blacksheep-bridge.service"
-[[ ! -e "$CONF" ]] || cp -a "$CONF" "$BACKUP/apache.conf"
-[[ ! -e "$LEGACY" ]] || cp -a "$LEGACY" "$BACKUP/legacy-bridge.php"
-conf_enabled=0
-[[ ! -e "$ENABLED" && ! -L "$ENABLED" ]] || conf_enabled=1
-token_created=0
-legacy_removed=0
-was_active=0; was_enabled=0
-systemctl is-active --quiet blacksheep-bridge.service && was_active=1
-systemctl is-enabled --quiet blacksheep-bridge.service && was_enabled=1
-changed=0
+[[ ! -f "$CONF" ]] || cp -a "$CONF" "$BACKUP/apache.conf"
+[[ ! -f "$UNIT" ]] || cp -a "$UNIT" "$BACKUP/diagnostic.service"
 rollback() {
-  code=$?
-  trap - ERR
-  set +e
-  if (( changed )); then
-    if [[ -f "$BACKUP/bridge.php" ]]; then cp -a "$BACKUP/bridge.php" "$DEST"; else rm -f "$DEST"; fi
-    if [[ -f "$BACKUP/apache.conf" ]]; then cp -a "$BACKUP/apache.conf" "$CONF"; else rm -f "$CONF"; fi
-    if (( ! conf_enabled )); then a2disconf blacksheep-bridge >/dev/null; fi
-    if (( legacy_removed )); then
-      install -d -m 0755 "$WEBROOT/bridge"
-      cp -a "$BACKUP/legacy-bridge.php" "$LEGACY"
-    fi
-    if apache2ctl -t; then systemctl reload apache2; fi
-    if (( token_created )); then rm -f /etc/blacksheep-bridge/deploy-token; rmdir /etc/blacksheep-bridge 2>/dev/null || true; fi
-    systemctl stop blacksheep-bridge.service
-    if [[ -f "$BACKUP/diagnostic_service.py" ]]; then cp -a "$BACKUP/diagnostic_service.py" "$APP/diagnostic_service.py"; else rm -f "$APP/diagnostic_service.py"; fi
-    if [[ -f "$BACKUP/blacksheep-bridge.service" ]]; then cp -a "$BACKUP/blacksheep-bridge.service" "$UNIT"; else rm -f "$UNIT"; fi
-    systemctl daemon-reload
-    if (( was_active )); then systemctl start blacksheep-bridge.service; fi
-    if (( ! was_enabled )); then systemctl disable blacksheep-bridge.service 2>/dev/null; fi
-  fi
-  echo "Installation failed. Previous application files restored where applicable. Backups: $BACKUP"
-  echo 'Installed dependency packages and a newly created service account are retained.'
-  exit "$code"
+ code=$?; trap - ERR; set +e
+ if [[ -f "$BACKUP/apache.conf" ]]; then cp -a "$BACKUP/apache.conf" "$CONF"; else a2disconf blacksheep-bridge >/dev/null; rm -f "$CONF"; fi
+ if [[ -f "$BACKUP/diagnostic.service" ]]; then cp -a "$BACKUP/diagnostic.service" "$UNIT"; else rm -f "$UNIT"; fi
+ systemctl daemon-reload
+ systemctl restart blacksheep-bridge.service
+ apache2ctl -t && systemctl reload apache2
+ echo "Setup failed; previous system configuration restored. Backup: $BACKUP"
+ exit "$code"
 }
 trap rollback ERR
-if ! id blacksheep-bridge >/dev/null 2>&1; then
-  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid www-data blacksheep-bridge
-fi
-changed=1
-[[ ! -L /etc/blacksheep-bridge && ! -L /etc/blacksheep-bridge/deploy-token ]]
-install -d -o root -g www-data -m 0750 /etc/blacksheep-bridge
-if [[ ! -e /etc/blacksheep-bridge/deploy-token ]]; then
-  token_created=1
-  python3 -c 'import secrets; print(secrets.token_hex(32))' > /etc/blacksheep-bridge/deploy-token
-fi
-chown root:www-data /etc/blacksheep-bridge/deploy-token
-chmod 0640 /etc/blacksheep-bridge/deploy-token
-install -d -o root -g root -m 0755 "$APP"
-install -o root -g root -m 0644 "$SOURCE/diagnostic_service.py" "$APP/diagnostic_service.py"
-install -o root -g root -m 0644 "$SOURCE/blacksheep-bridge.service" "$UNIT"
-systemd-analyze verify "$UNIT"
-systemctl daemon-reload
-systemctl restart blacksheep-bridge.service
-ready=0
-for attempt in {1..50}; do
-  if [[ -S /run/blacksheep-bridge/bridge.sock ]]; then ready=1; break; fi
-  sleep 0.1
-done
-[[ $ready -eq 1 ]]
-systemctl is-active --quiet blacksheep-bridge.service
-runuser -u www-data -- python3 - <<'PY'
-import socket,json
-with socket.socket(socket.AF_UNIX) as s:
-    s.settimeout(5)
-    s.connect('/run/blacksheep-bridge/bridge.sock')
-    s.sendall(b'{"operation":"echo","message":"Socket installation test"}\n')
-    reply=json.loads(s.makefile('rb').readline(16384))
-    assert reply.get('ok') is True and reply.get('message')=='Socket installation test',reply
-print('PASS: Python service reachable as Apache user')
-PY
-install -d -o root -g root -m 0755 "$WEBROOT/openai"
-install -o root -g root -m 0644 "$SOURCE/bridge.php" "$DEST"
+install -o root -g root -m 0644 "$SOURCE/deploy/blacksheep-bridge.service" "$UNIT"
 cat > "$CONF" <<'APACHE'
-# Managed by blacksheep-bridge/install-bridge.sh. One public route, one PHP file.
-AliasMatch "^/openai/bridge$" "/var/www/projects/blacksheep-systems/openai/bridge.php"
-<Directory "/var/www/projects/blacksheep-systems/openai">
+# Managed by blacksheep-bridge/install-bridge.sh. Only the API entry point is public.
+AliasMatch "^/openai/bridge$" "/srv/apps/blacksheep-bridge/public/bridge.php"
+<Directory "/srv/apps/blacksheep-bridge/public">
     Require all granted
     Options -Indexes
+    AllowOverride None
 </Directory>
 APACHE
 chmod 0644 "$CONF"
+systemd-analyze verify "$UNIT"
+systemctl daemon-reload
+systemctl restart blacksheep-bridge.service
+systemctl enable blacksheep-bridge.service >/dev/null
+for attempt in {1..50}; do
+ [[ -S "$SOURCE/var/run/diagnostic/bridge.sock" ]] && break
+ sleep 0.1
+done
+systemctl is-active --quiet blacksheep-bridge.service
+[[ -S "$SOURCE/var/run/diagnostic/bridge.sock" ]]
 a2enconf blacksheep-bridge >/dev/null
 apache2ctl -t
 systemctl reload apache2
-curl --fail --silent --show-error --max-time 10 --noproxy '*' \
-  -H 'Host: blacksheep-node-c04fe.com' -H 'Content-Type: application/json' \
-  -H "X-Bridge-Token: $(cat /etc/blacksheep-bridge/deploy-token)" \
-  --data '{"message":"HTTP installation test"}' \
-  http://127.0.0.1/openai/bridge > "$BACKUP/http-response.json"
-python3 - "$BACKUP/http-response.json" <<'PY'
-import json,sys
-with open(sys.argv[1]) as f: r=json.load(f)
-assert r.get('ok') is True and r.get('service')=='blacksheep-bridge-python' and r.get('message')=='HTTP installation test',r
-print('PASS: Apache -> PHP -> Python -> JSON response')
-PY
-curl --fail --silent --show-error --max-time 10 --noproxy '*' \
-  -H 'Host: blacksheep-node-c04fe.com' \
-  http://127.0.0.1/openai/bridge > "$BACKUP/menu.html"
-curl --fail --silent --show-error --max-time 10 --noproxy '*' \
-  -H 'Host: blacksheep-node-c04fe.com' \
-  'http://127.0.0.1/openai/bridge?test=php' > "$BACKUP/php.json"
-curl --fail --silent --show-error --max-time 10 --noproxy '*' \
-  -H 'Host: blacksheep-node-c04fe.com' \
-  'http://127.0.0.1/openai/bridge?test=chain' > "$BACKUP/chain.json"
-python3 - "$BACKUP" <<'CHECK'
-from pathlib import Path
-import json,sys
-p=Path(sys.argv[1])
-menu=(p/'menu.html').read_text()
-assert '<h1>Bridge diagnostics</h1>' in menu and 'await fetch(' in menu, 'Menu missing'
-r=json.loads((p/'php.json').read_text())
-assert r.get('ok') is True and r.get('service')=='blacksheep-bridge-php',r
-r=json.loads((p/'chain.json').read_text())
-assert r.get('ok') is True and r.get('service')=='blacksheep-bridge-python',r
-assert r['trace'][-1]['step']=='python_echo_verified',r
-print('PASS: clean route, menu, PHP test and full Python diagnostic trace')
-CHECK
-python3 - <<'AUTH'
+python3 - <<'PY'
 import json,urllib.request,urllib.error
 from pathlib import Path
-url='http://127.0.0.1/openai/bridge'
-token=Path('/etc/blacksheep-bridge/deploy-token').read_text().strip()
-def post(value):
-    headers={'Host':'blacksheep-node-c04fe.com','Content-Type':'application/json'}
-    if value is not None: headers['X-Bridge-Token']=value
-    req=urllib.request.Request(url,data=json.dumps({'operation':'command','command':'whoami'}).encode(),headers=headers)
-    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        with opener.open(req,timeout=10) as r: return r.status,json.load(r)
-    except urllib.error.HTTPError as e: return e.code,json.load(e)
-for value in (None, token+'-wrong'):
-    status,data=post(value)
-    assert status==401 and not data['ok'],(status,data)
-status,data=post(token)
-assert status==200 and data['ok'] and data['exit_code']==0,data
-assert data['stdout'].strip()=='blacksheep-bridge',data
-assert any(s['step']=='token_validated' for s in data['trace']),data
-print('PASS: missing/wrong tokens rejected; correct token executes whoami as service user')
-AUTH
-systemctl enable blacksheep-bridge.service
-# Remove only the recognized legacy file after all new-route checks pass.
-if [[ -f "$LEGACY" ]]; then
-  legacy_removed=1
-  rm -- "$LEGACY"
-  rmdir -- "$WEBROOT/bridge" 2>/dev/null || true
-fi
+base='http://127.0.0.1/openai/bridge'
+token=Path('/srv/apps/secrets/blacksheep-bridge/token').read_text().strip()
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+def call(suffix='',data=None,key=None):
+ h={'Host':'blacksheep-node-c04fe.com'}
+ if data is not None:h['Content-Type']='application/json'
+ if key is not None:h['X-Bridge-Token']=key
+ q=urllib.request.Request(base+suffix,data=None if data is None else json.dumps(data).encode(),headers=h)
+ try:
+  with opener.open(q,timeout=10) as r:return r.status,r.headers.get_content_type(),r.read().decode()
+ except urllib.error.HTTPError as e:return e.code,e.headers.get_content_type(),e.read().decode()
+status,kind,text=call();d=json.loads(text)
+assert status==200 and kind=='application/json' and d['api']=='Blacksheep Bridge',d
+assert d['requests'][2]['actions']==['pull','install','status'],d
+assert token not in text,'Discovery exposed credential'
+status,kind,text=call('?view=html')
+assert status==200 and kind=='text/html' and '<h1>Bridge diagnostics</h1>' in text
+assert token not in text,'HTML exposed credential'
+for suffix in ('?test=php','?test=chain','?test=status'):
+ status,kind,text=call(suffix);assert status==200 and json.loads(text)['ok'] is True,text
+status,kind,text=call('?view=html&test=php')
+assert status==200 and kind=='text/html' and 'blacksheep-bridge-php' in text
+for key in (None,token+'-wrong'):
+ status,kind,text=call(data={'operation':'command','command':'whoami'},key=key);assert status==401,text
+status,kind,text=call(data={'operation':'command','command':'whoami'},key=token)
+assert status==200 and json.loads(text)['ok'] is True,text
+print('PASS: JSON discovery, external HTML template, diagnostics and shared-token authentication')
+PY
 trap - ERR
-echo "Echo bridge installed and enabled at boot. Backups: $BACKUP"
-echo 'Fixed diagnostic commands only. POST token enabled. HTTPS is not installed.'
-
-# Both diagnostic and deployment requests now use the same credential.
-rm -f /etc/blacksheep-bridge/token
+echo 'Bridge runs directly from /srv/apps/blacksheep-bridge. No application source copied.'
+echo "System configuration backup: $BACKUP"

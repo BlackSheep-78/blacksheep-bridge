@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "project": "blacksheep-bridge",
+  "core": "../blacksheep-core",
+  "secrets": "../secrets/blacksheep-bridge",
+  "role": "deployment_executor",
+  "core_integration": "planned"
+}
