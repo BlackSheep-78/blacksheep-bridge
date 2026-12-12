@@ -85,8 +85,11 @@ function fail_bridge($status, $message) {
     exit;
 }
 // Deployment requests use a separate token and independent worker so installs can restart this bridge.
+// Temporary development setting requested by the server owner. Set false once HTTPS is configured.
+// HTTP exposes the deployment token in transit; token authentication remains required below.
+const ALLOW_HTTP_DEPLOYMENT = true;
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLOY_TOKEN'])) {
-    if (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off') {
+    if (!ALLOW_HTTP_DEPLOYMENT && (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off')) {
         fail_bridge(403, 'Deployment requests require HTTPS');
     }
     $expectedDeploy = @file_get_contents('/etc/blacksheep-bridge/deploy-token');
