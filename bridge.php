@@ -84,6 +84,41 @@ function fail_bridge($status, $message) {
     echo json_encode(array('ok' => false, 'error' => $message, 'trace' => $trace), JSON_PRETTY_PRINT);
     exit;
 }
+// Deployment requests use a separate token and independent worker so installs can restart this bridge.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLOY_TOKEN'])) {
+    if (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off') {
+        fail_bridge(403, 'Deployment requests require HTTPS');
+    }
+    $expectedDeploy = @file_get_contents('/etc/blacksheep-bridge/deploy-token');
+    $providedDeploy = $_SERVER['HTTP_X_BRIDGE_DEPLOY_TOKEN'];
+    if ($expectedDeploy === false || trim($expectedDeploy) === '' || !hash_equals(trim($expectedDeploy), $providedDeploy)) {
+        fail_bridge(401, 'Invalid deployment token');
+    }
+    $rawDeploy = file_get_contents('php://input', false, null, 0, 4097);
+    if ($rawDeploy === false || strlen($rawDeploy) > 4096) fail_bridge(413, 'Request too large');
+    $deploy = json_decode($rawDeploy, true);
+    if (!is_array($deploy) || !isset($deploy['action']) || !in_array($deploy['action'], array('pull', 'install', 'status'), true)) {
+        fail_bridge(400, 'Use pull, install or status');
+    }
+    $worker = @stream_socket_client('unix:///run/blacksheep-deploy/deploy.sock', $errno, $errstr, 3);
+    if (!$worker) fail_bridge(503, 'Deployment manager unavailable');
+    stream_set_timeout($worker, 5);
+    $wire = json_encode($deploy) . "\n";
+    $offset = 0;
+    while ($offset < strlen($wire)) {
+        $n = fwrite($worker, substr($wire, $offset));
+        if ($n === false || $n === 0) fail_bridge(502, 'Deployment request failed');
+        $offset += $n;
+    }
+    $response = fgets($worker, 16384);
+    fclose($worker);
+    $result = $response === false ? null : json_decode($response, true);
+    if (!is_array($result)) fail_bridge(502, 'Invalid deployment response');
+    if (isset($result['ok']) && $result['ok'] === false) http_response_code(422);
+    echo json_encode($result, JSON_PRETTY_PRINT);
+    exit;
+}
+
 $diagnostic = $_SERVER['REQUEST_METHOD'] === 'GET';
 if ($diagnostic) {
     $test = isset($_GET['test']) ? $_GET['test'] : 'chain';

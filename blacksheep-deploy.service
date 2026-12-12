@@ -1,0 +1,22 @@
+[Unit]
+Description=Blacksheep fixed-repository deployment manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=www-data
+RuntimeDirectory=blacksheep-deploy
+RuntimeDirectoryMode=0750
+StateDirectory=blacksheep-deploy
+StateDirectoryMode=0750
+ExecStart=/usr/bin/python3 -u /usr/local/lib/blacksheep-deploy/deploy_manager.py
+Restart=on-failure
+RestartSec=2
+UMask=0007
+TimeoutStopSec=620
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

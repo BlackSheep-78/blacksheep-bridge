@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Fixed-repository asynchronous deployment service. Root-owned configuration only."""
+import fcntl
+import json
+import os
+import re
+import signal
+import socketserver
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+
+class Manager:
+    def __init__(self, config, state):
+        self.config = config
+        self.repo = Path(config['repository']).resolve()
+        self.state = Path(state)
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.guard = threading.Lock()
+        self.active = None
+        self.recover()
+
+    def recover(self):
+        for p in self.state.glob('*.json'):
+            data = json.loads(p.read_text())
+            if data.get('state') in ('queued', 'running'):
+                data.update(state='interrupted', error='Deployment manager restarted; inspect before retrying')
+                self.save(data)
+
+    def save(self, data):
+        target = self.state / (data['job_id'] + '.json')
+        temp = target.with_suffix('.tmp')
+        temp.write_text(json.dumps(data))
+        temp.replace(target)
+
+    def git(self, *args):
+        env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_NOSYSTEM='1')
+        p = subprocess.run(['/usr/bin/git', '-c', 'core.hooksPath=/dev/null', '-C', str(self.repo), *args],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, env=env)
+        if p.returncode:
+            raise RuntimeError(p.stderr[-2000:] or 'Git command failed')
+        return p.stdout.strip()
+
+    def validate(self):
+        if self.git('rev-parse', '--show-toplevel') != str(self.repo):
+            raise ValueError('Configured directory is not the repository root')
+        if self.git('remote', 'get-url', 'origin') != self.config['origin']:
+            raise ValueError('Repository origin does not match configured origin')
+        if self.git('symbolic-ref', '--short', 'HEAD') != self.config['branch']:
+            raise ValueError('Repository is on a different branch')
+        if self.git('status', '--porcelain'):
+            raise ValueError('Repository has local changes; update refused')
+
+    def request(self, data):
+        op = data.get('action')
+        if op == 'status':
+            job = data.get('job_id')
+            if not isinstance(job, str) or not re.fullmatch(r'[0-9a-f]{32}', job):
+                raise ValueError('A valid job_id is required')
+            p = self.state / (job + '.json')
+            if not p.exists():
+                raise ValueError('Job not found')
+            result = json.loads(p.read_text())
+            log = self.state / (job + '.log')
+            if log.exists():
+                with log.open('rb') as f:
+                    f.seek(max(0, log.stat().st_size - 4000))
+                    result['log_tail'] = f.read().decode('utf-8', errors='replace')
+            return {'ok': True, 'job': result}
+        if op not in ('pull', 'install'):
+            raise ValueError('Use pull, install or status')
+        commit = data.get('commit')
+        if op == 'install' and (not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)):
+            raise ValueError('Install requires the full commit hash returned by pull')
+        with self.guard:
+            if self.active:
+                raise ValueError('Another deployment job is running')
+            job = {'job_id': uuid.uuid4().hex, 'action': op, 'state': 'queued', 'created_at': time.time()}
+            if op == 'install':
+                job['requested_commit'] = commit
+            self.save(job)
+            self.active = job['job_id']
+            threading.Thread(target=self.run, args=(job,), daemon=True).start()
+            return {'ok': True, 'job_id': job['job_id'], 'state': 'queued'}
+
+    def health(self):
+        # Request the public PHP route locally; token stays in a root-readable file.
+        import urllib.request
+        token = Path('/etc/blacksheep-bridge/token').read_text().strip()
+        req = urllib.request.Request('http://127.0.0.1/openai/bridge',
+            data=b'{"operation":"echo","message":"Deployment health check"}',
+            headers={'Host': 'blacksheep-node-c04fe.com', 'Content-Type': 'application/json', 'X-Bridge-Token': token})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(req, timeout=10) as response:
+            reply = json.load(response)
+        if reply.get('ok') is not True or reply.get('message') != 'Deployment health check':
+            raise RuntimeError('Post-install bridge health check failed')
+
+    def run(self, job):
+        try:
+            with (self.state / 'deploy.lock').open('w') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                job.update(state='running', started_at=time.time())
+                self.save(job)
+                self.validate()
+                before = self.git('rev-parse', 'HEAD')
+                job['previous_commit'] = before
+                if job['action'] == 'pull':
+                    self.git('fetch', '--no-tags', 'origin', self.config['branch'])
+                    target = self.git('rev-parse', 'FETCH_HEAD')
+                    self.git('merge', '--ff-only', target)
+                    job['commit'] = self.git('rev-parse', 'HEAD')
+                else:
+                    if before != job['requested_commit']:
+                        raise ValueError('Repository commit changed; run pull and review again')
+                    installer = self.repo / 'install-bridge.sh'
+                    if installer.is_symlink() or not installer.is_file():
+                        raise ValueError('Expected install-bridge.sh is missing or is a symlink')
+                    with (self.state / (job['job_id'] + '.log')).open('wb') as log:
+                        p = subprocess.Popen(['/bin/bash', str(installer)], cwd=str(self.repo),
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                        try:
+                            p.wait(timeout=600)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(p.pid, signal.SIGTERM)
+                            try:
+                                p.wait(timeout=10)
+                            except subprocess.TimeoutExpired:
+                                os.killpg(p.pid, signal.SIGKILL)
+                                p.wait()
+                            raise RuntimeError('Installer timed out; inspect logs and service state before retrying')
+                    job['installer_exit_code'] = p.returncode
+                    if p.returncode:
+                        raise RuntimeError('Installer failed; inspect log_tail. Existing installer rollback applies.')
+                    self.health()
+                    job.update(commit=before, health_check='passed')
+                job['state'] = 'succeeded'
+        except Exception as e:
+            job.update(state='failed', error=str(e)[:2000])
+        finally:
+            job['finished_at'] = time.time()
+            self.save(job)
+            with self.guard:
+                self.active = None
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.request.settimeout(5)
+        try:
+            raw = self.rfile.readline(4097)
+            if len(raw) > 4096 or not raw.endswith(b'\n'):
+                raise ValueError('Invalid request size')
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                raise ValueError('Expected object')
+            reply = self.server.manager.request(data)
+        except Exception as e:
+            reply = {'ok': False, 'error': str(e)[:2000]}
+        self.wfile.write(json.dumps(reply).encode() + b'\n')
+
+if __name__ == '__main__':
+    os.umask(0o007)
+    config = json.loads(Path('/etc/blacksheep-bridge/deploy.json').read_text())
+    sock = Path('/run/blacksheep-deploy/deploy.sock')
+    if sock.exists():
+        import stat
+        if not stat.S_ISSOCK(sock.lstat().st_mode):
+            raise RuntimeError('Unexpected socket path')
+        sock.unlink()
+    manager = Manager(config, '/var/lib/blacksheep-deploy')
+    with socketserver.ThreadingUnixStreamServer(str(sock), Handler) as server:
+        os.chmod(sock, 0o660)
+        server.manager = manager
+        server.serve_forever()
