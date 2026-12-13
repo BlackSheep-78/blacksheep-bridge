@@ -1,13 +1,13 @@
 [Unit]
-Description=Blacksheep Bridge diagnostics
+Description=Blacksheep instance diagnostics
 After=local-fs.target
 [Service]
 Type=simple
 User=blacksheep-bridge
 Group=www-data
-WorkingDirectory=/srv/apps/blacksheep-bridge
-ExecStart=/usr/bin/python3 -u /srv/apps/blacksheep-bridge/services/diagnostic_service.py
-ReadWritePaths=/srv/apps/blacksheep-bridge/var/run/diagnostic
+WorkingDirectory=@ROOT@
+ExecStart=/usr/bin/python3 -u @ROOT@/services/diagnostic_service.py --config @ROOT@/var/config/instance.json
+ReadWritePaths=@ROOT@/var/run/diagnostic
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true

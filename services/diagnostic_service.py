@@ -62,6 +62,16 @@ class Handler(socketserver.StreamRequestHandler):
             pass  # A socket-only probe can disconnect without waiting for a response.
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--config', required=True)
+    args = parser.parse_args()
+    config_path = Path(args.config).resolve()
+    config = json.loads(config_path.read_text())
+    root = Path(__file__).resolve().parents[1]
+    if config.get('schema_version') != 3 or Path(config['application_root']).resolve() != root or config_path != root / 'var/config/instance.json':
+        raise RuntimeError('Configuration must belong to this installation')
+    SOCKET = root / 'var/run/diagnostic/bridge.sock'
     # systemd creates the runtime directory. Refuse to replace an unexpected file.
     if SOCKET.exists() or SOCKET.is_symlink():
         if not stat.S_ISSOCK(SOCKET.lstat().st_mode):

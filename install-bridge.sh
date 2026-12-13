@@ -1,20 +1,34 @@
 #!/usr/bin/env bash
-# Configure direct execution from the live Git checkout; do not copy application source.
+# Configure this installation using its local instance configuration.
 set -Eeuo pipefail
 printf '%s\n' 'BRIDGE_TRACE {"file":"install-bridge.sh","step":"installer_started","ok":true}'
 [[ $EUID -eq 0 ]] || { echo 'Run on the server as root.'; exit 1; }
 SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-case "$SOURCE" in
- /srv/apps/blacksheep-bridge) SERVICE=blacksheep-bridge; API_PATH=/openai/bridge; API_HOST=blacksheep-node-c04fe.com ;;
- /srv/dev/blacksheep-bridge) SERVICE=blacksheep-bridge-dev; API_PATH=/; API_HOST=dev.bridge.blacksheep-node-c04fe.com ;;
- *) echo 'Expected /srv/dev/blacksheep-bridge or /srv/apps/blacksheep-bridge.'; exit 1 ;;
-esac
+[[ "$SOURCE" =~ ^/[a-zA-Z0-9_/-]+$ ]]
+CONFIG="$SOURCE/var/config/instance.json"
+[[ -f "$CONFIG" && ! -L "$CONFIG" ]] || { echo 'Bootstrap this installation first.'; exit 1; }
+CONFIG_VALUES=$(python3 - "$CONFIG" "$SOURCE" <<'PYCONFIG'
+import json,re,sys
+from pathlib import Path
+from urllib.parse import urlsplit
+config=json.loads(Path(sys.argv[1]).read_text());source=Path(sys.argv[2])
+if config.get('schema_version')!=3 or Path(config['application_root']).resolve()!=source:raise SystemExit('Configuration does not belong to this installation')
+environment=config['environment'];url=urlsplit(config['api_url'])
+if not re.fullmatch(r'[a-z][a-z0-9-]*',environment) or url.scheme!='http' or not re.fullmatch(r'[a-zA-Z0-9.-]+',url.netloc) or not re.fullmatch(r'/[a-zA-Z0-9/_-]*',url.path or '/'):
+ raise SystemExit('Invalid instance configuration')
+print(environment);print(url.path or '/');print(url.netloc);print(config['secrets_root'])
+PYCONFIG
+)
+mapfile -t INSTANCE_VALUES <<< "$CONFIG_VALUES"
+ENVIRONMENT=${INSTANCE_VALUES[0]}
+API_PATH=${INSTANCE_VALUES[1]}
+API_HOST=${INSTANCE_VALUES[2]}
+SECRETS_ROOT=${INSTANCE_VALUES[3]}
+SERVICE="blacksheep-bridge-$ENVIRONMENT"
 for f in public/index.php templates/response.php services/diagnostic_service.py deploy/blacksheep-bridge.service; do
   [[ -f "$SOURCE/$f" && ! -L "$SOURCE/$f" ]] || { echo "Missing or unexpected file: $f"; exit 1; }
 done
 [[ ! -L "$SOURCE/var" ]]
-[[ ! -f /etc/blacksheep-bridge/paths.env ]] || source /etc/blacksheep-bridge/paths.env
-SECRETS_ROOT=${BLACKSHEEP_SECRETS_ROOT:-/srv/secrets}
 [[ "$SECRETS_ROOT" =~ ^/[a-zA-Z0-9_/-]+$ && ! -L "$SECRETS_ROOT" && ! -L "$SECRETS_ROOT/blacksheep-bridge" ]]
 export BLACKSHEEP_SECRETS_ROOT="$SECRETS_ROOT"
 php -l "$SOURCE/public/index.php"
@@ -55,11 +69,11 @@ rollback() {
  exit "$code"
 }
 trap rollback ERR
-sed "s|/srv/apps/blacksheep-bridge|$SOURCE|g" "$SOURCE/deploy/blacksheep-bridge.service" > "$UNIT"
+sed "s|@ROOT@|$SOURCE|g" "$SOURCE/deploy/blacksheep-bridge.service" > "$UNIT"
 chmod 0644 "$UNIT"
-if [[ "$SERVICE" == blacksheep-bridge-dev ]]; then
+if [[ "$API_PATH" == / ]]; then
 cat > "$CONF" <<APACHE
-# Managed by blacksheep-bridge/install-bridge.sh. Development virtual host.
+# Managed by blacksheep-bridge/install-bridge.sh. Instance virtual host.
 <VirtualHost *:80>
     ServerName $API_HOST
     DocumentRoot "$SOURCE/public"
@@ -85,6 +99,13 @@ AliasMatch "^$API_PATH$" "$SOURCE/public/index.php"
 APACHE
 fi
 chmod 0644 "$CONF"
+if systemctl cat blacksheep-bridge.service 2>/dev/null | grep -Fq "$SOURCE/services/diagnostic_service.py"; then
+ systemctl disable --now blacksheep-bridge.service
+fi
+LEGACY_CONF=/etc/apache2/conf-available/blacksheep-bridge.conf
+if [[ "$CONF" != "$LEGACY_CONF" && -f "$LEGACY_CONF" ]] && grep -Fq "$SOURCE/public/" "$LEGACY_CONF"; then
+ a2disconf blacksheep-bridge >/dev/null
+fi
 systemd-analyze verify "$UNIT"
 systemctl daemon-reload
 systemctl restart "$SERVICE.service"

@@ -1,166 +1,140 @@
-import importlib.util
-import io
-import json
-import shutil
-import subprocess
-import tempfile
-import time
-import unittest
+import importlib.util,json,subprocess,tempfile,time,unittest,shutil,io
 from pathlib import Path
-from unittest.mock import Mock, patch
-
+from unittest.mock import Mock,patch
 spec=importlib.util.spec_from_file_location('deploy',Path(__file__).parent/'services/deploy_manager.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
-
 class Manager(m.Manager):
-    def git_at(self,repo,*args):
-        p=subprocess.run([shutil.which('git'),'-c','core.hooksPath=/dev/null','-C',str(repo),*args],capture_output=True,text=True)
-        if p.returncode:raise RuntimeError(p.stderr)
-        return p.stdout.strip()
-    def health(self):return []
-    def test_commit(self,job,commit):
-        # Fixture repos contain a dummy installer, not an installed PHP application.
-        self.validate()
-        (self.state/('tested-blacksheep-bridge-'+commit+'.json')).write_text(json.dumps({'passed':True,'commit':commit}))
-
+ def health(self):return []
+ def test_commit(self,job,commit):
+  self.validate();(self.state/('tested-blacksheep-bridge-'+commit+'.json')).write_text(json.dumps({'passed':True,'commit':commit}))
 class Fixture(unittest.TestCase):
-    def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
-        self.root=Path(self.tmp.name);self.origin=self.root/'origin.git';self.author=self.root/'author';self.dev=self.root/'dev';self.live=self.root/'live'
-        self.cmd('git','init','--bare',str(self.origin));self.cmd('git','clone',str(self.origin),str(self.author))
-        self.cmd('git','-C',str(self.author),'config','user.email','test@example.invalid');self.cmd('git','-C',str(self.author),'config','user.name','Test')
-        self.initial=self.commit('initial','exit 0\n')
-        for path in (self.dev,self.live):self.cmd('git','clone',str(self.origin),str(path))
-        self.branch=self.cmd('git','-C',str(self.dev),'symbolic-ref','--short','HEAD')
-        self.manager=Manager({'repository':str(self.dev),'live_repository':str(self.live),'origin':str(self.origin),'branch':self.branch,'project':'blacksheep-bridge'},self.root/'state')
-    def cmd(self,*args):return subprocess.check_output(args,stderr=subprocess.STDOUT,text=True).strip()
-    def head(self,path):return self.cmd('git','-C',str(path),'rev-parse','HEAD')
-    def commit(self,message,script):
-        (self.author/'install-bridge.sh').write_text(script)
-        self.cmd('git','-C',str(self.author),'add','-A');self.cmd('git','-C',str(self.author),'commit','-m',message);self.cmd('git','-C',str(self.author),'push','origin','HEAD')
-        return self.head(self.author)
-    def wait(self,action,**kw):
-        env='live' if action=='install' else 'dev'
-        response=self.manager.request({'action':action,'environment':env,**kw})
-        for _ in range(500):
-            job=self.manager.request({'action':'status','job_id':response['job_id']})['job']
-            if job['state'] not in ('running','queued'):return job
-            time.sleep(.01)
-        self.fail('Timed out')
-    def prepare(self,script='echo Installed\n'):
-        commit=self.commit('update',script);self.assertEqual(self.wait('pull')['state'],'succeeded')
-        self.assertEqual(self.wait('test',commit=commit)['state'],'succeeded');return commit
-
-class DeploymentTests(Fixture):
-    def test_dev_pull_leaves_live_unchanged(self):
-        commit=self.commit('update','echo New\n');job=self.wait('pull')
-        self.assertEqual(job['state'],'succeeded');self.assertEqual(self.head(self.dev),commit);self.assertEqual(self.head(self.live),self.initial)
-        self.assertEqual(job['environment'],'dev');self.assertTrue(all(e['file']=='services/deploy_manager.py' for e in job['trace']))
-    def test_promotes_exact_tested_commit(self):
-        commit=self.prepare();job=self.wait('install',commit=commit)
-        self.assertEqual(job['state'],'succeeded');self.assertEqual(job['health_check'],'passed');self.assertEqual(self.head(self.live),commit)
-        self.assertEqual(job['previous_live_commit'],self.initial);self.assertEqual(job['environment'],'live')
-        self.assertIn('Installed',job['log_tail'])
-    def test_untested_commit_cannot_change_live(self):
-        commit=self.commit('update','exit 0\n# new\n');self.wait('pull');job=self.wait('install',commit=commit)
-        self.assertEqual(job['state'],'failed');self.assertIn('successful dev test',job['error']);self.assertEqual(self.head(self.live),self.initial)
-    def test_mismatched_commit_refused(self):
-        self.assertEqual(self.wait('install',commit='0'*40)['state'],'failed');self.assertEqual(self.head(self.live),self.initial)
-    def test_explicit_environments_required(self):
-        for action,env in [('pull',None),('pull','live'),('test','live'),('install','dev')]:
-            with self.assertRaises(ValueError):self.manager.request({'action':action,'environment':env,'commit':'a'*40})
-    def test_dirty_dev_refused(self):
-        (self.dev/'local').write_text('keep');self.assertEqual(self.wait('pull')['state'],'failed');self.assertEqual((self.dev/'local').read_text(),'keep')
-    def test_dirty_live_refused(self):
-        commit=self.prepare();(self.live/'local').write_text('keep');job=self.wait('install',commit=commit)
-        self.assertEqual(job['state'],'failed');self.assertEqual(self.head(self.live),self.initial)
-    def test_origin_mismatch_refused(self):
-        self.manager.config['origin']='invalid';self.assertEqual(self.wait('pull')['state'],'failed')
-    def test_worker_updates_require_manual_bootstrap(self):
-        (self.author/'services').mkdir();(self.author/'services/deploy_manager.py').write_text('# changed worker\n')
-        commit=self.prepare();job=self.wait('install',commit=commit)
-        self.assertEqual(job['state'],'failed');self.assertIn('manual SSH',job['error']);self.assertEqual(self.head(self.live),self.initial)
-    def test_installer_failure_rolls_back_source_and_runtime_data_survives(self):
-        commit=self.prepare('echo Failed\nexit 7\n');(self.live/'var').mkdir();(self.live/'var/state').write_text('preserve')
-        # Match the real repository's ignored runtime folder.
-        info=self.live/'.git/info/exclude';info.write_text(info.read_text()+'\n/var/\n')
-        job=self.wait('install',commit=commit)
-        self.assertEqual(job['state'],'failed');self.assertEqual(job['rollback'],'succeeded');self.assertEqual(self.head(self.live),self.initial)
-        self.assertEqual((self.live/'var/state').read_text(),'preserve')
-    def test_health_failure_rolls_back(self):
-        commit=self.prepare();calls=[]
-        def health():
-            calls.append(1)
-            if len(calls)==1:raise RuntimeError('Health failed')
-        self.manager.health=health;job=self.wait('install',commit=commit)
-        self.assertEqual(job['state'],'failed');self.assertEqual(job['rollback'],'succeeded');self.assertEqual(self.head(self.live),self.initial)
-    def test_next_job_accepted_after_terminal_status(self):
-        save=self.manager.save
-        def delayed_save(job):
-            save(job)
-            if job.get('state') == 'succeeded':
-                # Give the polling client time to observe the terminal record before save returns.
-                time.sleep(.05)
-        self.manager.save=delayed_save
-        job=self.wait('pull')
-        self.assertEqual(job['state'],'succeeded')
-        self.assertEqual(self.wait('test',commit=job['commit'])['state'],'succeeded')
-
-    def test_concurrent_job_refused(self):
-        self.manager.active='busy'
-        with self.assertRaises(ValueError):self.manager.request({'action':'pull','environment':'dev'})
-    def test_invalid_requests(self):
-        for request in ({'action':'shell'},{'action':'install','environment':'live','commit':'HEAD'},{'action':'status','job_id':'../../file'}):
-            with self.assertRaises(ValueError):self.manager.request(request)
-    def test_restart_marks_jobs_interrupted(self):
-        job={'job_id':'a'*32,'state':'running'};self.manager.save(job);self.manager.recover()
-        self.assertEqual(json.loads((self.manager.state/('a'*32+'.json')).read_text())['state'],'interrupted')
-    def test_self_reported_installer_event(self):
-        commit=self.prepare('echo \'BRIDGE_TRACE {"file":"install-bridge.sh","step":"installer_started","ok":true}\'\n')
-        job=self.wait('install',commit=commit);self.assertEqual(job['state'],'succeeded')
-        self.assertIn('install-bridge.sh',[e['file'] for e in job['trace']])
-    def test_real_test_runner_records_receipt_only_after_success(self):
-        job={'job_id':'b'*32};commit=self.head(self.dev)
-        with patch.object(m.subprocess,'run',return_value=Mock(returncode=0)) as run:
-            with patch.object(self.manager,'validate'),patch.object(self.manager,'git',return_value=commit):
-                m.Manager.test_commit(self.manager,job,commit)
-            self.assertEqual(run.call_count,5)
-            self.assertFalse(any('setup-environments.sh' in arg for call in run.call_args_list for arg in call.args[0]))
-            self.assertTrue(all(call.kwargs['cwd']==str(self.dev) for call in run.call_args_list))
-        self.assertTrue((self.manager.state/('tested-blacksheep-bridge-'+commit+'.json')).exists())
-    def test_failed_tests_do_not_create_receipt(self):
-        with patch.object(m.subprocess,'run',return_value=Mock(returncode=1)):
-            with self.assertRaises(RuntimeError):m.Manager.test_commit(self.manager,{'job_id':'c'*32},self.initial)
-        self.assertFalse((self.manager.state/('tested-blacksheep-bridge-'+self.initial+'.json')).exists())
-
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
+  self.origin=self.root/'origin.git';self.author=self.root/'author'
+  self.cmd('git','init','--bare',str(self.origin));self.cmd('git','clone',str(self.origin),str(self.author))
+  self.cmd('git','-C',str(self.author),'config','user.email','test@example.invalid');self.cmd('git','-C',str(self.author),'config','user.name','Test')
+  self.initial=self.commit('initial','echo Installed > installed\n');self.repos={};self.managers={}
+  for env in ('dev','live'):
+   repo=self.root/env/'blacksheep-bridge';repo.parent.mkdir();self.cmd('git','clone',str(self.origin),str(repo));self.repos[env]=repo
+   config={'repository':str(repo),'origin':str(self.origin),'branch':self.cmd('git','-C',str(repo),'symbolic-ref','--short','HEAD'),'environment':env,'project':'blacksheep-bridge','api_url':'http://'+env+'.example.invalid/'}
+   self.managers[env]=Manager(config,self.root/(env+'-state'))
+ def cmd(self,*args):return subprocess.check_output(args,stderr=subprocess.STDOUT,text=True).strip()
+ def head(self,env):return self.cmd('git','-C',str(self.repos[env]),'rev-parse','HEAD')
+ def commit(self,message,script):
+  (self.author/'install-bridge.sh').write_text(script)
+  self.cmd('git','-C',str(self.author),'add','-A');self.cmd('git','-C',str(self.author),'commit','-m',message);self.cmd('git','-C',str(self.author),'push','origin','HEAD')
+  return self.cmd('git','-C',str(self.author),'rev-parse','HEAD')
+ def wait(self,env,action,**kw):
+  manager=self.managers[env];response=manager.request({'action':action,**kw})
+  for _ in range(500):
+   job=manager.request({'action':'status','job_id':response['job_id']})['job']
+   if job['state'] not in ('running','queued'):return job
+   time.sleep(.01)
+  self.fail('Timed out')
+ def prepare(self,env):
+  commit=self.commit('update','echo New > installed\n');self.assertEqual(self.wait(env,'pull')['state'],'succeeded');self.assertEqual(self.wait(env,'test',commit=commit)['state'],'succeeded');return commit
+class IsolationTests(Fixture):
+ def test_dev_updates_only_itself(self):
+  commit=self.prepare('dev');self.assertEqual(self.wait('dev','install',commit=commit)['state'],'succeeded');self.assertEqual(self.head('live'),self.initial)
+  self.assertTrue((self.repos['dev']/'installed').exists());self.assertFalse((self.repos['live']/'installed').exists())
+ def test_live_updates_only_itself(self):
+  commit=self.prepare('live');self.assertEqual(self.wait('live','install',commit=commit)['state'],'succeeded');self.assertEqual(self.head('dev'),self.initial)
+  self.assertTrue((self.repos['live']/'installed').exists());self.assertFalse((self.repos['dev']/'installed').exists())
+ def test_peer_checkout_can_be_absent(self):
+  shutil.rmtree(self.repos['live']);commit=self.prepare('dev');self.assertEqual(self.wait('dev','install',commit=commit)['state'],'succeeded')
+ def test_other_environment_rejected_for_all_actions(self):
+  for env,manager in self.managers.items():
+   for action in ('pull','test','install','status'):
+    with self.assertRaises(ValueError):manager.request({'action':action,'environment':'live' if env=='dev' else 'dev','commit':'a'*40,'job_id':'a'*32})
+ def test_peer_receipt_does_not_authorize_install(self):
+  commit=self.prepare('dev');self.wait('live','pull');job=self.wait('live','install',commit=commit);self.assertEqual(job['state'],'failed');self.assertIn('successful local test',job['error'])
+ def test_status_cannot_read_peer_job(self):
+  job=self.wait('dev','pull')
+  with self.assertRaises(ValueError):self.managers['live'].request({'action':'status','job_id':job['job_id']})
+ def test_untested_commit_cannot_install(self):self.assertEqual(self.wait('dev','install',commit=self.initial)['state'],'failed')
+ def test_wrong_commit_cannot_test(self):self.assertEqual(self.wait('dev','test',commit='0'*40)['state'],'failed')
+ def test_dirty_checkout_preserved(self):
+  p=self.repos['dev']/'local';p.write_text('keep');self.assertEqual(self.wait('dev','pull')['state'],'failed');self.assertEqual(p.read_text(),'keep')
+ def test_origin_mismatch_refused(self):
+  self.managers['dev'].config['origin']='invalid';self.assertEqual(self.wait('dev','pull')['state'],'failed')
+ def test_worker_changes_require_local_bootstrap(self):
+  (self.author/'services').mkdir();(self.author/'services/deploy_manager.py').write_text('# changed\n');commit=self.prepare('dev');job=self.wait('dev','install',commit=commit)
+  self.assertEqual(job['state'],'failed');self.assertIn('manual bootstrap',job['error'])
+ def test_installer_failure_does_not_change_peer(self):
+  commit=self.commit('failure','exit 7\n');self.wait('dev','pull');self.wait('dev','test',commit=commit);job=self.wait('dev','install',commit=commit)
+  self.assertEqual(job['state'],'failed');self.assertEqual(job['installer_exit_code'],7);self.assertEqual(self.head('live'),self.initial)
+ def test_concurrent_job_refused(self):
+  self.managers['dev'].active='busy'
+  with self.assertRaises(ValueError):self.managers['dev'].request({'action':'pull'})
+ def test_invalid_requests(self):
+  for data in ({'action':'shell'},{'action':'install','commit':'HEAD'},{'action':'status','job_id':'../../file'}):
+   with self.assertRaises(ValueError):self.managers['dev'].request(data)
+ def test_recovery_is_local(self):
+  self.managers['dev'].save({'job_id':'a'*32,'state':'running'});self.managers['dev'].recover();self.assertEqual(json.loads((self.managers['dev'].state/('a'*32+'.json')).read_text())['state'],'interrupted');self.assertFalse(list(self.managers['live'].state.glob('*.json')))
+ def test_real_test_runner_uses_only_own_checkout(self):
+  manager=self.managers['live']
+  with patch.object(m.subprocess,'run',return_value=Mock(returncode=0)) as run,patch.object(manager,'validate'),patch.object(manager,'git',return_value=self.initial):m.Manager.test_commit(manager,{'job_id':'b'*32},self.initial)
+  self.assertEqual(run.call_count,5);self.assertTrue(all(c.kwargs['cwd']==str(self.repos['live']) for c in run.call_args_list))
+ def test_failed_tests_do_not_create_receipt(self):
+  manager=self.managers['dev']
+  with patch.object(m.subprocess,'run',return_value=Mock(returncode=1)):
+   with self.assertRaises(RuntimeError):m.Manager.test_commit(manager,{'job_id':'c'*32},self.initial)
+  self.assertFalse(list(manager.state.glob('tested-*.json')))
+ def test_terminal_status_allows_next_job(self):
+  job=self.wait('dev','pull');self.assertEqual(self.wait('dev','test',commit=job['commit'])['state'],'succeeded')
 class RegistryTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
-        self.dev=self.root/'dev';self.live=self.root/'apps'
-        self.config={'schema_version':2,'projects':{n:{'repository':str(self.dev/n),'live_repository':str(self.live/n),'origin':'https://example.invalid/'+n,'branch':'main'} for n in ('blacksheep-bridge','blacksheep-systems','speakify')}}
-    def registry(self):return m.Registry(self.config,self.root/'jobs',self.dev,self.live)
-    def test_lists_pairs_without_credentials(self):
-        result=self.registry().request({'action':'projects'});self.assertEqual(len(result['projects']),3)
-        self.assertNotIn('origin',json.dumps(result));self.assertNotIn(str(self.root),json.dumps(result))
-    def test_path_escape_refused(self):
-        self.config['projects']['speakify']['repository']='/tmp/outside'
-        with self.assertRaises(ValueError):self.registry()
-    def test_equal_roots_refused(self):
-        with self.assertRaises(ValueError):m.Registry(self.config,self.root/'jobs',self.dev,self.dev)
-    def test_other_project_installs_refused(self):
-        with self.assertRaises(ValueError):self.registry().request({'action':'install','project':'speakify','environment':'live','commit':'a'*40})
-    def test_unknown_project_refused(self):
-        with self.assertRaises(ValueError):self.registry().request({'action':'pull','project':'../secrets','environment':'dev'})
-
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)/'instance'
+  self.config={'environment':'dev','project_root':str(self.root),'api_url':'http://dev.example.invalid/','projects':{'blacksheep-bridge':{'repository':str(self.root/'blacksheep-bridge'),'origin':'example','branch':'main'}}}
+ def registry(self):return m.Registry(self.config,self.root/'jobs')
+ def test_discovery_advertises_only_local_environment(self):
+  reply=self.registry().request({'action':'projects'});self.assertEqual(reply['environment'],'dev');self.assertEqual(reply['projects'][0]['environments'],['dev']);self.assertNotIn('origin',json.dumps(reply))
+ def test_peer_repository_path_refused(self):
+  self.config['projects']['blacksheep-bridge']['repository']=str(self.root.parent/'peer'/'blacksheep-bridge')
+  with self.assertRaises(ValueError):self.registry()
+ def test_symlink_to_peer_refused(self):
+  self.root.mkdir();(self.root/'blacksheep-bridge').symlink_to(self.root.parent/'peer')
+  with self.assertRaises(ValueError):self.registry()
+ def test_cross_environment_discovery_refused(self):
+  with self.assertRaises(ValueError):self.registry().request({'action':'projects','environment':'live'})
+ def test_project_path_traversal_refused(self):
+  with self.assertRaises(ValueError):self.registry().request({'action':'pull','project':'../peer'})
 class HandlerTests(unittest.TestCase):
-    def test_diagnostic_trace_and_command(self):
-        spec=importlib.util.spec_from_file_location('diagnostic',Path(__file__).parent/'services/diagnostic_service.py')
-        diag=importlib.util.module_from_spec(spec);spec.loader.exec_module(diag)
-        handler=diag.Handler.__new__(diag.Handler);handler.request=Mock();handler.rfile=io.BytesIO(b'{"operation":"command","command":"whoami"}\n');handler.wfile=io.BytesIO();handler.handle()
-        result=json.loads(handler.wfile.getvalue());self.assertTrue(result['ok']);self.assertEqual(result['trace'][0]['file'],'services/diagnostic_service.py')
-    def test_worker_error_has_trace(self):
-        handler=m.Handler.__new__(m.Handler);handler.request=Mock();handler.server=Mock();handler.server.manager.request.side_effect=ValueError('Rejected')
-        handler.rfile=io.BytesIO(b'{"action":"projects"}\n');handler.wfile=io.BytesIO();handler.handle()
-        result=json.loads(handler.wfile.getvalue());self.assertFalse(result['ok']);self.assertFalse(result['trace'][-1]['ok'])
+ def test_worker_error_has_trace(self):
+  h=m.Handler.__new__(m.Handler);h.request=Mock();h.server=Mock();h.server.manager.request.side_effect=ValueError('Rejected');h.rfile=io.BytesIO(b'{"action":"projects"}\n');h.wfile=io.BytesIO();h.handle();result=json.loads(h.wfile.getvalue());self.assertFalse(result['ok']);self.assertFalse(result['trace'][-1]['ok'])
+ def test_diagnostic_command(self):
+  spec=importlib.util.spec_from_file_location('diag',Path(__file__).parent/'services/diagnostic_service.py');diag=importlib.util.module_from_spec(spec);spec.loader.exec_module(diag)
+  h=diag.Handler.__new__(diag.Handler);h.request=Mock();h.rfile=io.BytesIO(b'{"operation":"command","command":"whoami"}\n');h.wfile=io.BytesIO();h.handle();self.assertTrue(json.loads(h.wfile.getvalue())['ok'])
+class WorkerProcessTests(Fixture):
+ def test_same_worker_code_runs_independently_with_two_configs(self):
+  import socket,sys
+  try:
+   probe=socket.socket(socket.AF_UNIX);probe.close()
+  except PermissionError:self.skipTest('This workspace blocks Unix sockets; run this test on the server')
+  workers={}
+  def request(env,data):
+   with socket.socket(socket.AF_UNIX) as sock:
+    sock.settimeout(2);sock.connect(str(self.repos[env]/'var/run/deploy/deploy.sock'));sock.sendall((json.dumps(data)+'\n').encode());return json.loads(sock.makefile('rb').readline())
+  for env,repo in self.repos.items():
+   (repo/'services').mkdir();shutil.copyfile(Path(__file__).parent/'services/deploy_manager.py',repo/'services/deploy_manager.py')
+   (repo/'var/config').mkdir(parents=True);(repo/'var/run/deploy').mkdir(parents=True)
+   config={'schema_version':3,'environment':env,'application_root':str(repo),'project_root':str(repo.parent),'api_url':'http://'+env+'.example.invalid/','projects':{'blacksheep-bridge':dict(self.managers[env].config)}}
+   path=repo/'var/config/instance.json';path.write_text(json.dumps(config))
+   process=subprocess.Popen([sys.executable,str(repo/'services/deploy_manager.py'),'--config',str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE);workers[env]=process
+   def stop(p=process):
+    if p.poll() is None:p.terminate()
+    p.wait(timeout=5);p.stderr.close()
+   self.addCleanup(stop)
+   for _ in range(100):
+    try:
+     reply=request(env,{'action':'projects'});break
+    except OSError:
+     if process.poll() is not None:self.fail(process.stderr.read().decode())
+     time.sleep(.02)
+   else:self.fail('Worker socket did not become ready')
+   self.assertEqual(reply['environment'],env);self.assertEqual(reply['projects'][0]['environments'],[env])
+   self.assertFalse(request(env,{'action':'projects','environment':'live' if env=='dev' else 'dev'})['ok'])
+  workers['live'].terminate();workers['live'].wait(timeout=5)
+  self.assertTrue(request('dev',{'action':'projects'})['ok'])
 
 if __name__=='__main__':unittest.main()

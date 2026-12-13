@@ -5,6 +5,7 @@ import json
 import os
 import re
 import signal
+import shutil
 import socketserver
 import subprocess
 import threading
@@ -19,9 +20,8 @@ class Manager:
     def __init__(self, config, state):
         self.config = config
         self.repo = Path(config['repository']).resolve()
-        self.live = Path(config['live_repository']).resolve()
-        if self.repo == self.live:
-            raise ValueError('Development and live checkouts must differ')
+        self.environment = config['environment']
+        self.worker_revision = self.git_at(self.repo, 'rev-parse', 'HEAD') if (self.repo / '.git').exists() else None
         self.state = Path(state)
         self.state.mkdir(parents=True, exist_ok=True)
         self.guard = threading.Lock()
@@ -43,7 +43,7 @@ class Manager:
 
     def git_at(self, repo, *args):
         env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_NOSYSTEM='1')
-        p = subprocess.run(['/usr/bin/git', '-c', 'core.hooksPath=/dev/null', '-C', str(repo), *args],
+        p = subprocess.run([shutil.which('git') or '/usr/bin/git', '-c', 'core.hooksPath=/dev/null', '-C', str(repo), *args],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, env=env)
         if p.returncode:
             raise RuntimeError(p.stderr[-2000:] or 'Git command failed')
@@ -88,7 +88,7 @@ class Manager:
             raise RuntimeError('Installer failed; inspect log_tail')
 
     def test_commit(self, job, commit):
-        # Tests execute from dev; no live service or Apache changes are made here.
+        # Tests execute only from this instance checkout; installers are not invoked.
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
         commands = [
             ['/usr/bin/python3', '-m', 'unittest', '-q', 'test_deploy.py'],
@@ -103,52 +103,31 @@ class Manager:
                 proc = subprocess.run(command, cwd=str(self.repo), env=env, stdin=subprocess.DEVNULL,
                     stdout=log, stderr=subprocess.STDOUT, timeout=180)
                 if proc.returncode:
-                    raise RuntimeError('Development tests failed; inspect log_tail')
+                    raise RuntimeError('Instance tests failed; inspect log_tail')
         self.validate()
         if self.git('rev-parse', 'HEAD') != commit:
-            raise ValueError('Development commit changed during tests')
+            raise ValueError('Instance commit changed during tests')
         receipt = self.state / ('tested-' + self.config.get('project', 'blacksheep-bridge') + '-' + commit + '.json')
         temp = receipt.with_suffix('.tmp')
         temp.write_text(json.dumps({'commit': commit, 'passed': True, 'job_id': job['job_id']}))
         temp.replace(receipt)
 
-    def promote(self, job, commit):
+    def install(self, job, commit):
         receipt = self.state / ('tested-' + self.config.get('project', 'blacksheep-bridge') + '-' + commit + '.json')
         if not receipt.is_file() or json.loads(receipt.read_text()).get('passed') is not True:
-            raise ValueError('Run a successful dev test job for this exact commit before installation')
-        self.validate_at(self.live)
-        previous = self.git_at(self.live, 'rev-parse', 'HEAD')
-        job['previous_live_commit'] = previous
-        self.save(job)
-        self.git_at(self.live, 'fetch', '--no-tags', str(self.repo), commit)
-        self.git_at(self.live, 'merge-base', '--is-ancestor', previous, commit)
-        worker_files = ('services/deploy_manager.py', 'install-deploy.sh', 'deploy/blacksheep-deploy.service')
-        if self.git_at(self.live, 'diff', '--name-only', previous, commit, '--', *worker_files):
-            raise ValueError('Worker update requires manual SSH promotion and bootstrap')
-        self.git_at(self.live, 'merge', '--ff-only', commit)
-        job['trace'].append(trace_event('tested_commit_promoted_to_live'))
-        try:
-            self.execute_installer(job, self.live)
-            health_trace = self.health()
-            if isinstance(health_trace, list): job['trace'].extend(health_trace)
-            job.update(health_check='passed', commit=commit)
-        except Exception:
-            # Restore only this known promotion, and only while live remains clean.
-            self.validate_at(self.live)
-            if self.git_at(self.live, 'rev-parse', 'HEAD') != commit:
-                raise RuntimeError('Live HEAD changed; automatic rollback refused')
-            self.git_at(self.live, 'reset', '--hard', previous)
-            try:
-                self.execute_installer(job, self.live)
-                self.health()
-                job['rollback'] = 'succeeded'
-            except Exception as error:
-                job['rollback'] = 'failed'
-                job['rollback_error'] = str(error)[:2000]
-            self.save(job)
-            raise
+            raise ValueError('Run a successful local test job for this exact commit before installation')
+        if self.worker_revision is not None:
+            worker_files = ('services/deploy_manager.py', 'install-deploy.sh', 'deploy/blacksheep-deploy.service')
+            if self.git('diff', '--name-only', self.worker_revision, commit, '--', *worker_files):
+                raise ValueError('Worker update requires manual bootstrap of this instance')
+        self.execute_installer(job, self.repo)
+        health_trace = self.health()
+        if isinstance(health_trace, list): job['trace'].extend(health_trace)
+        job.update(health_check='passed', commit=commit)
 
     def request(self, data):
+        if data.get('environment') is not None and data['environment'] != self.environment:
+            raise ValueError('This instance serves only environment=' + self.environment)
         op = data.get('action')
         if op == 'status':
             job = data.get('job_id')
@@ -167,12 +146,12 @@ class Manager:
         if op not in ('pull', 'test', 'install'):
             raise ValueError('Use pull, test, install or status')
         environment = data.get('environment')
-        expected = 'live' if op == 'install' else 'dev'
-        if environment != expected:
-            raise ValueError('Explicit environment=' + expected + ' required for ' + op)
+        if environment is not None and environment != self.environment:
+            raise ValueError('This instance serves only environment=' + self.environment)
+        environment = self.environment
         commit = data.get('commit')
         if op in ('test', 'install') and (not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)):
-            raise ValueError('Test/install requires the full commit hash returned by dev pull')
+            raise ValueError('Test/install requires the full commit hash returned by this instance pull')
         with self.guard:
             if self.active:
                 raise ValueError('Another deployment job is running')
@@ -187,10 +166,13 @@ class Manager:
     def health(self):
         # Request the public PHP route locally; token stays in a root-readable file.
         import urllib.request
-        token = (Path(os.environ.get('BLACKSHEEP_SECRETS_ROOT', '/srv/secrets')) / 'blacksheep-bridge' / 'token').read_text().strip()
-        req = urllib.request.Request('http://127.0.0.1/openai/bridge',
+        token = (Path(self.config.get('secrets_root', '/srv/secrets')) / 'blacksheep-bridge' / 'token').read_text().strip()
+        from urllib.parse import urlsplit
+        url = urlsplit(self.config['api_url'])
+        local_url = 'http://127.0.0.1' + (url.path or '/')
+        req = urllib.request.Request(local_url,
             data=b'{"operation":"echo","message":"Deployment health check"}',
-            headers={'Host': 'blacksheep-node-c04fe.com', 'Content-Type': 'application/json', 'X-Bridge-Token': token})
+            headers={'Host': url.netloc, 'Content-Type': 'application/json', 'X-Bridge-Token': token})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(req, timeout=10) as response:
             reply = json.load(response)
@@ -222,9 +204,9 @@ class Manager:
                     if job['action'] == 'test':
                         self.test_commit(job, before)
                         job.update(commit=before, tests='passed')
-                        job['trace'].append(trace_event('dev_tests_passed'))
+                        job['trace'].append(trace_event('instance_tests_passed'))
                     else:
-                        self.promote(job, before)
+                        self.install(job, before)
                         job['trace'].append(trace_event('post_install_health_passed'))
                 job['state'] = 'succeeded'
         except Exception as e:
@@ -256,43 +238,40 @@ class Manager:
                     self.active = None
 
 class Registry:
-    """Explicit project registry generated locally by bootstrap, not client-supplied paths."""
-    def __init__(self, config, state, root='/srv/dev', live_root='/srv/apps'):
+    """One instance, one repository root; no peer-instance paths or promotion."""
+    def __init__(self, config, state):
         self.managers = {}
-        root = Path(root).resolve()
-        live_root = Path(live_root).resolve()
-        if root == live_root: raise ValueError('Environment roots must differ')
-        entries = config.get('projects') or {'blacksheep-bridge': config}
-        for name, entry in entries.items():
+        self.environment = config['environment']
+        root = Path(config['project_root']).resolve()
+        for name, entry in config['projects'].items():
             if not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name):
                 raise ValueError('Invalid registered project name')
             raw = Path(entry['repository'])
             if raw.is_symlink() or raw.resolve() != root / name:
-                raise ValueError('Development repository must be a direct non-symlink checkout under dev')
-            live = Path(entry['live_repository'])
-            if live.is_symlink() or live.resolve() != live_root / name:
-                raise ValueError('Live repository must be directly under apps')
-            entry = dict(entry, project=name)
+                raise ValueError('Repository must be a direct non-symlink checkout under this instance root')
+            entry = dict(entry, project=name, environment=self.environment, api_url=config['api_url'], secrets_root=config.get('secrets_root', '/srv/secrets'))
             self.managers[name] = Manager(entry, state)
         if 'blacksheep-bridge' not in self.managers:
             raise ValueError('Bridge must be registered')
 
     def request(self, data):
+        if data.get('environment') is not None and data['environment'] != self.environment:
+            raise ValueError('This instance serves only environment=' + self.environment)
         if data.get('action') == 'projects':
-            return {'ok': True, 'default_project': 'blacksheep-bridge', 'projects': [
+            return {'ok': True, 'environment': self.environment, 'default_project': 'blacksheep-bridge', 'projects': [
                 {'project': name, 'branch': manager.config['branch'],
-                 'environments': ['dev', 'live'],
+                 'environments': [self.environment],
                  'actions': ['pull', 'test', 'install', 'status'] if name == 'blacksheep-bridge' else ['pull', 'status']}
                 for name, manager in sorted(self.managers.items())]}
         project = data.get('project', 'blacksheep-bridge')
         if not isinstance(project, str) or project not in self.managers:
             raise ValueError('Unknown project; request action=projects for registered names')
         if data.get('action') in ('test', 'install') and project != 'blacksheep-bridge':
-            raise ValueError('Install is configured only for blacksheep-bridge; other projects support pull/status')
+            raise ValueError('Test/install is configured only for blacksheep-bridge; other projects support pull/status')
         reply = self.managers[project].request(data)
         if data.get('action') == 'status' and reply.get('job', {}).get('project', 'blacksheep-bridge') != project:
             raise ValueError('Job belongs to a different project')
-        return dict(reply, project=project)
+        return dict(reply, project=project, environment=self.environment)
 
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
@@ -313,17 +292,27 @@ class Handler(socketserver.StreamRequestHandler):
         self.wfile.write(json.dumps(reply).encode() + b'\n')
 
 if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--config', required=True)
+    args = parser.parse_args()
+    config_path = Path(args.config).resolve()
+    config = json.loads(config_path.read_text())
+    application = Path(__file__).resolve().parents[1]
+    if config.get('schema_version') != 3 or Path(config['application_root']).resolve() != application:
+        raise RuntimeError('Bootstrap this instance before starting its worker')
+    if Path(config['project_root']).resolve() != application.parent:
+        raise RuntimeError('Project root must belong to this installation')
+    if config_path != application / 'var/config/instance.json':
+        raise RuntimeError('Configuration must belong to this installation')
     os.umask(0o007)
-    config = json.loads(Path('/srv/dev/blacksheep-bridge/var/config/deploy.json').read_text())
-    sock = Path('/srv/dev/blacksheep-bridge/var/run/deploy/deploy.sock')
-    if sock.exists():
+    sock = application / 'var/run/deploy/deploy.sock'
+    if sock.exists() or sock.is_symlink():
         import stat
-        if not stat.S_ISSOCK(sock.lstat().st_mode):
+        if sock.is_symlink() or not stat.S_ISSOCK(sock.lstat().st_mode):
             raise RuntimeError('Unexpected socket path')
         sock.unlink()
-    if config.get('schema_version') != 2:
-        raise RuntimeError('Environment migration and bootstrap are required before starting this worker')
-    manager = Registry(config, '/srv/dev/blacksheep-bridge/var/jobs')
+    manager = Registry(config, application / 'var/jobs')
     with socketserver.ThreadingUnixStreamServer(str(sock), Handler) as server:
         os.chmod(sock, 0o660)
         server.manager = manager
