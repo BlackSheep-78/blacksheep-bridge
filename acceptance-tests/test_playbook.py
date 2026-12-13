@@ -19,6 +19,9 @@ from play import execute, plan, expand
 import run
 import history
 
+def remove_prefix(value, prefix):
+    return value[len(prefix):] if value.startswith(prefix) else value
+
 def case_count():
     return len(unittest.defaultTestLoader.getTestCaseNames(run.Acceptance))
 
@@ -39,7 +42,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             content = '<h1>Bridge diagnostics</h1><pre id="details">' + html.escape(content) + '</pre>'
         self.wfile.write(content.encode())
     def failure_fixture(self):
-        scenario = urllib.parse.urlsplit(self.path).path.removeprefix('/failure/')
+        scenario = remove_prefix(urllib.parse.urlsplit(self.path).path, '/failure/')
         if scenario not in self.server.failure_codes: return False
         self.reply(self.server.failure_codes[scenario], {'ok': False, 'error': 'Isolated fixture failure: ' + scenario})
         return True
@@ -106,7 +109,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             if isinstance(data, dict) and data.get('action') == 'install':
                 project = data.get('project', '')
-                scenario = project.removeprefix('acceptance-fixture-install-')
+                scenario = remove_prefix(project, 'acceptance-fixture-install-')
                 commit = data.get('commit')
                 if scenario == 'no_installer' or not isinstance(commit, str) or len(commit) != 40 or any(c not in '0123456789abcdef' for c in commit):
                     self.reply(422, {'ok': False, 'error': 'Invalid install request'})
@@ -127,7 +130,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.reply(200, {'ok': True, 'job_id': job_id, 'state': 'queued'})
             elif isinstance(data, dict) and data.get('action') == 'test':
                 project = data.get('project')
-                scenario = project.removeprefix('acceptance-fixture-test-') if isinstance(project, str) else ''
+                scenario = remove_prefix(project, 'acceptance-fixture-test-') if isinstance(project, str) else ''
                 if scenario == 'unsupported':
                     self.reply(422, {'ok': False, 'error': 'No tests configured for this project'})
                     return
@@ -144,7 +147,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.reply(200, {'ok': True, 'job_id': job_id, 'state': 'queued'})
             elif isinstance(data, dict) and data.get('action') == 'pull':
                 project = data['project']
-                scenario = project.removeprefix('acceptance-fixture-pull-')
+                scenario = remove_prefix(project, 'acceptance-fixture-pull-')
                 job_id = uuid.uuid4().hex
                 self.server.pulled.add(scenario)
                 if project == 'acceptance-fixture-jobs' or project in ('acceptance-fixture-isolation-a', 'acceptance-fixture-isolation-b'): scenario = 'clean'
@@ -444,7 +447,7 @@ class PlaybookTests(unittest.TestCase):
         else:
             checkout = command[command.index('-C') + 1]
             args = command[command.index('-C') + 2:]
-            scenario = checkout.removeprefix('/fixture/pull-')
+            scenario = remove_prefix(checkout, '/fixture/pull-')
             if args == ['rev-parse', '--show-toplevel']: output = checkout
             elif args == ['symbolic-ref', '--short', 'HEAD']: output = 'main'
             elif args == ['rev-parse', 'HEAD']:
@@ -943,5 +946,12 @@ class CredentialSafetyTests(unittest.TestCase):
             emit()
         self.assertNotIn(self.secret, output.getvalue())
         self.assertEqual(history.redact({'nested': [self.secret]}), {'nested': ['[REDACTED]']})
+
+class Python38CompatibilityTests(unittest.TestCase):
+    def test_prefix_removal_preserves_nonmatching_strings(self):
+        self.assertEqual(remove_prefix('/failure/timeout', '/failure/'), 'timeout')
+        self.assertEqual(remove_prefix('/other/failure/', '/failure/'), '/other/failure/')
+        self.assertEqual(remove_prefix('repeat-repeat-value', 'repeat-'), 'repeat-value')
+        self.assertEqual(remove_prefix('abc', ''), 'abc')
 
 if __name__ == '__main__': unittest.main()

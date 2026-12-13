@@ -207,3 +207,5 @@ retries AT-API-0019 through 0025 and the Linux-dependent component cases 0040 an
 0048. It excludes the 18 already-passing cases and fixture-dependent cases.
 Other filesystem, Git, job and workflow cases still require disposable fixtures;
 automatic token loading does not create those fixtures or claim those cases pass.
+
+Local verification fixtures support Python 3.8: prefix removal uses a compatible helper rather than Python 3.9-only str.removeprefix.
