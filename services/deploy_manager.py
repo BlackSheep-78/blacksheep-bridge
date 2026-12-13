@@ -12,6 +12,15 @@ import threading
 import time
 import uuid
 from pathlib import Path
+import sys
+import hashlib
+import contextlib
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from file_access import Files, parts, MAX_REQUEST_BYTES
+
+AUTHORING_ACTIONS = ('projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','diff','commit','push')
+DEPLOYMENT_ACTIONS = ('projects','status','pull','install')
+FILE_ACTIONS = ('list','scan','read','search','write','mkdir')
 
 def trace_event(step, ok=True, file='services/deploy_manager.py'):
     return {'file': file, 'step': step, 'ok': ok}
@@ -21,6 +30,7 @@ class Manager:
         self.config = config
         self.repo = Path(config['repository']).resolve()
         self.environment = config['environment']
+        self.permissions = frozenset(config['permissions'])
         self.worker_revision = self.git_at(self.repo, 'rev-parse', 'HEAD') if (self.repo / '.git').exists() else None
         self.state = Path(state)
         self.state.mkdir(parents=True, exist_ok=True)
@@ -43,7 +53,7 @@ class Manager:
 
     def git_at(self, repo, *args):
         env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_NOSYSTEM='1')
-        p = subprocess.run([shutil.which('git') or '/usr/bin/git', '-c', 'core.hooksPath=/dev/null', '-C', str(repo), *args],
+        p = subprocess.run([shutil.which('git') or '/usr/bin/git', '--literal-pathspecs', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgsign=false', '-C', str(repo), *args],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, env=env)
         if p.returncode:
             raise RuntimeError(p.stderr[-2000:] or 'Git command failed')
@@ -52,21 +62,26 @@ class Manager:
     def git(self, *args):
         return self.git_at(self.repo, *args)
 
-    def validate_at(self, repo):
+    def validate_at(self, repo, clean=True):
         if repo.is_symlink() or self.git_at(repo, 'rev-parse', '--show-toplevel') != str(repo):
             raise ValueError('Configured directory is not an independent repository root')
         if self.git_at(repo, 'remote', 'get-url', 'origin') != self.config['origin']:
             raise ValueError('Repository origin does not match configured origin')
         if self.git_at(repo, 'symbolic-ref', '--short', 'HEAD') != self.config['branch']:
             raise ValueError('Repository is on a different branch')
-        if self.git_at(repo, 'status', '--porcelain'):
+        if clean and self.git_at(repo, 'status', '--porcelain'):
             raise ValueError('Repository has local changes; update refused')
 
     def validate(self):
         self.validate_at(self.repo)
 
     def execute_installer(self, job, repo):
-        installer = repo / 'install-bridge.sh'
+        installer_path = self.config.get('installer')
+        if not installer_path: raise ValueError('No installer configured for this project')
+        parts(installer_path)
+        installer = repo / installer_path
+        # Every parent must remain inside this checkout without symlinks.
+        with Files(repo).parent(installer_path): pass
         if installer.is_symlink() or not installer.is_file():
             raise ValueError('Expected install-bridge.sh is missing or is a symlink')
         with (self.state / (job['job_id'] + '.log')).open('ab') as log:
@@ -90,8 +105,9 @@ class Manager:
     def test_commit(self, job, commit):
         # Tests execute only from this instance checkout; installers are not invoked.
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
-        commands = [
-            ['/usr/bin/python3', '-m', 'unittest', '-q', 'test_deploy.py'],
+        commands = self.config.get('test_commands')
+        if commands is None: commands = [
+            ['/usr/bin/python3', '-m', 'unittest', '-q', 'test_deploy.py', 'test_files.py'],
             ['/usr/bin/php', '-l', 'public/index.php'],
             ['/usr/bin/php', '-l', 'templates/response.php'],
             *([
@@ -114,21 +130,109 @@ class Manager:
 
     def install(self, job, commit):
         receipt = self.state / ('tested-' + self.config.get('project', 'blacksheep-bridge') + '-' + commit + '.json')
-        if not receipt.is_file() or json.loads(receipt.read_text()).get('passed') is not True:
-            raise ValueError('Run a successful local test job for this exact commit before installation')
+        if self.config.get('test_commands') is not None and not self.config['test_commands']:
+            pass
+        elif not receipt.is_file() or json.loads(receipt.read_text()).get('passed') is not True:
+            if self.config.get('auto_test_install'):
+                self.test_commit(job, commit)
+            else:
+                raise ValueError('Run a successful local test job for this exact commit before installation')
         if self.worker_revision is not None:
-            worker_files = ('services/deploy_manager.py', 'install-deploy.sh', 'deploy/blacksheep-deploy.service')
+            worker_files = ('services/deploy_manager.py', 'services/file_access.py', 'install-deploy.sh', 'deploy/blacksheep-deploy.service')
             if self.git('diff', '--name-only', self.worker_revision, commit, '--', *worker_files):
                 raise ValueError('Worker update requires manual bootstrap of this instance')
         self.execute_installer(job, self.repo)
-        health_trace = self.health()
+        health_trace = self.health() if self.config.get('project', 'blacksheep-bridge') == 'blacksheep-bridge' else []
         if isinstance(health_trace, list): job['trace'].extend(health_trace)
-        job.update(health_check='passed', commit=commit)
+        job.update(health_check='passed' if self.config.get('project','blacksheep-bridge')=='blacksheep-bridge' else 'not_configured', commit=commit)
+
+    def actions(self):
+        actions = set(self.permissions) - {'projects'}
+        if not self.config.get('installer'): actions.discard('install')
+        if self.config.get('test_commands') == []: actions.discard('test')
+        return sorted(actions)
+
+    def snapshot(self, paths=None):
+        self.validate_at(self.repo, clean=False)
+        if paths is None: raise ValueError('Select explicit paths for diff review; git_status lists current changes')
+        if paths is not None:
+            if not isinstance(paths, list) or not paths or len(paths)>100 or any(not isinstance(p,str) for p in paths):
+                raise ValueError('paths must contain 1..100 individual source files')
+            paths = sorted(set(paths))
+            for path in paths:
+                parts(path)
+                with Files(self.repo).parent(path) as (parent, name):
+                    import stat
+                    try: info=os.stat(name,dir_fd=parent,follow_symlinks=False)
+                    except FileNotFoundError: continue
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1: raise ValueError('Select regular source files only')
+        suffix = [] if paths is None else paths
+        status = self.git('status','--porcelain=v1','-z','--',*suffix)
+        unstaged = self.git('diff','--no-ext-diff','--no-textconv','--binary','--',*suffix)
+        staged = self.git('diff','--cached','--no-ext-diff','--no-textconv','--binary','--',*suffix)
+        untracked = [p for p in self.git('ls-files','--others','--exclude-standard','-z','--',*suffix).split('\0') if p]
+        if len(untracked)>100: raise ValueError('Too many untracked files; supply explicit paths')
+        hashes={p:hashlib.sha256(Files(self.repo).raw(p)).hexdigest() for p in untracked}
+        versions={}; blobs={}
+        if paths is not None:
+            for path in paths:
+                try: contents=Files(self.repo).raw(path)
+                except FileNotFoundError: versions[path]=None;blobs[path]=None;continue
+                versions[path]=hashlib.sha256(contents).hexdigest()
+                blobs[path]=hashlib.sha1(b'blob '+str(len(contents)).encode()+b'\0'+contents).hexdigest()
+            if unstaged!=self.git('diff','--no-ext-diff','--no-textconv','--binary','--',*paths) or staged!=self.git('diff','--cached','--no-ext-diff','--no-textconv','--binary','--',*paths):
+                raise ValueError('Files changed during review; request diff again')
+        head=self.git('rev-parse','HEAD')
+        payload={'head':head,'paths':paths,'status':status,'unstaged':unstaged,'staged':staged,'untracked':hashes,'file_versions':versions}
+        digest=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
+        return {'head':head,'paths':paths,'snapshot':digest,'status':status,
+                'unstaged':unstaged[:100000],'staged':staged[:100000],'untracked':list(hashes),
+                'truncated':len(unstaged)>100000 or len(staged)>100000,'file_versions':versions,'file_blobs':blobs}
+
+    def commit_files(self, job):
+        request=job['parameters']; paths=request['paths']
+        review=self.snapshot(paths)
+        if review['head']!=request['expected_head'] or review['snapshot']!=request['expected_snapshot']:
+            raise ValueError('Git review is stale; request diff again before committing')
+        if review['truncated']: raise ValueError('Diff too large; select fewer files for review')
+        prior=[p for p in self.git('diff','--cached','--name-only','-z').split('\0') if p]
+        if any(p not in paths for p in prior): raise ValueError('Other staged files exist; commit refused')
+        author=request.get('author') or self.config.get('git_author')
+        if not isinstance(author,dict) or not all(isinstance(author.get(k),str) and author[k] and len(author[k])<=200 and not any(ord(c)<32 for c in author[k]) for k in ('name','email')):
+            raise ValueError('Provide author.name and author.email for this commit')
+        self.git('add','--',*paths)
+        staged=[p for p in self.git('diff','--cached','--name-only','-z').split('\0') if p]
+        for path in staged: parts(path)
+        if any(p not in paths for p in staged): raise ValueError('Unexpected staged paths; commit refused')
+        if not staged: raise ValueError('No changes to commit')
+        index={}
+        for entry in self.git('ls-files','--stage','-z','--',*paths).split('\0'):
+            if not entry: continue
+            metadata,path=entry.split('\t',1);mode,blob,stage=metadata.split()
+            if stage!='0' or mode not in ('100644','100755'): raise ValueError('Unmerged or special index entry; commit refused')
+            index[path]=blob
+        if any(index.get(path)!=review['file_blobs'][path] for path in paths):
+            raise ValueError('Files changed while staging; commit refused, inspect diff')
+        if self.git('rev-parse','HEAD')!=request['expected_head']: raise ValueError('HEAD changed before commit')
+        self.git('-c','user.name='+author['name'],'-c','user.email='+author['email'],
+                 'commit','-m',request['message'])
+        job['commit']=self.git('rev-parse','HEAD')
 
     def request(self, data):
         if data.get('environment') is not None and data['environment'] != self.environment:
             raise ValueError('This instance serves only environment=' + self.environment)
         op = data.get('action')
+        if op not in self.permissions: raise ValueError('Action is not permitted by this instance configuration')
+        if op in ('git_status','diff'):
+            with self.guard:
+                if self.active: raise ValueError('Another job is running')
+                with (self.state/'deploy.lock').open('a') as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    if op=='git_status':
+                        self.validate_at(self.repo,clean=False)
+                        status=self.git('status','--porcelain=v1','--untracked-files=normal')
+                        return {'ok':True,'head':self.git('rev-parse','HEAD'),'status':status[:100000],'truncated':len(status)>100000}
+                    return dict(ok=True, **self.snapshot(data.get('paths')))
         if op == 'status':
             job = data.get('job_id')
             if not isinstance(job, str) or not re.fullmatch(r'[0-9a-f]{32}', job):
@@ -143,8 +247,18 @@ class Manager:
                     f.seek(max(0, log.stat().st_size - 4000))
                     result['log_tail'] = f.read().decode('utf-8', errors='replace')
             return {'ok': True, 'job': result}
-        if op not in ('pull', 'test', 'install'):
-            raise ValueError('Use pull, test, install or status')
+        if op not in ('pull', 'test', 'install', 'commit', 'push'):
+            raise ValueError('Unsupported action')
+        if op == 'install' and not self.config.get('installer'): raise ValueError('No installer configured for this project')
+        if op == 'test' and self.config.get('test_commands') == []: raise ValueError('No tests configured for this project')
+        if op in ('commit','push'):
+            if not isinstance(data.get('expected_head'),str) or not re.fullmatch(r'[0-9a-f]{40}',data['expected_head']):
+                raise ValueError('expected_head must be the full reviewed commit hash')
+        if op == 'commit':
+            if not isinstance(data.get('message'),str) or not data['message'].strip() or len(data['message'])>2000: raise ValueError('Provide a commit message of 1..2000 characters')
+            if not isinstance(data.get('expected_snapshot'),str) or not re.fullmatch(r'[0-9a-f]{64}',data['expected_snapshot']): raise ValueError('Provide expected_snapshot from diff')
+            if not isinstance(data.get('paths'),list) or not data['paths'] or len(data['paths'])>100: raise ValueError('Select 1..100 files')
+            for path in data['paths']: parts(path)
         environment = data.get('environment')
         if environment is not None and environment != self.environment:
             raise ValueError('This instance serves only environment=' + self.environment)
@@ -158,6 +272,8 @@ class Manager:
             job = {'trace': [trace_event('job_queued')], 'job_id': uuid.uuid4().hex, 'project': self.config.get('project', 'blacksheep-bridge'), 'action': op, 'environment': environment, 'state': 'queued', 'created_at': time.time()}
             if op in ('test', 'install'):
                 job['requested_commit'] = commit
+            if op in ('commit','push'):
+                job['parameters']={k:data[k] for k in ('expected_head','expected_snapshot','paths','message','author') if k in data}
             self.save(job)
             self.active = job['job_id']
             threading.Thread(target=self.run, args=(job,), daemon=True).start()
@@ -187,7 +303,7 @@ class Manager:
                 job.update(state='running', started_at=time.time())
                 self.save(job)
                 job.setdefault('trace', []).append(trace_event('job_started'))
-                self.validate()
+                self.validate_at(self.repo, clean=job['action'] not in ('commit','push'))
                 job['trace'].append(trace_event('repository_validated'))
                 before = self.git('rev-parse', 'HEAD')
                 job['previous_commit'] = before
@@ -198,6 +314,12 @@ class Manager:
                     self.git('merge', '--ff-only', target)
                     job['commit'] = self.git('rev-parse', 'HEAD')
                     job['trace'].append(trace_event('git_fast_forward_completed'))
+                elif job['action'] in ('commit','push'):
+                    if before != job['parameters']['expected_head']: raise ValueError('HEAD changed; review again')
+                    if job['action']=='commit': self.commit_files(job)
+                    else:
+                        self.git('push','origin','HEAD:refs/heads/'+self.config['branch'])
+                        job['commit']=before
                 else:
                     if before != job['requested_commit']:
                         raise ValueError('Repository commit changed; run pull and review again')
@@ -242,14 +364,19 @@ class Registry:
     def __init__(self, config, state):
         self.managers = {}
         self.environment = config['environment']
+        self.permissions=frozenset(config['permissions'])
+        if not self.permissions <= set(AUTHORING_ACTIONS): raise ValueError('Unknown instance permissions')
         root = Path(config['project_root']).resolve()
+        self.files=Files(root)
+        self.state=Path(state);self.state.mkdir(parents=True,exist_ok=True)
+        self.file_guard=threading.Lock()
         for name, entry in config['projects'].items():
             if not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name):
                 raise ValueError('Invalid registered project name')
             raw = Path(entry['repository'])
             if raw.is_symlink() or raw.resolve() != root / name:
                 raise ValueError('Repository must be a direct non-symlink checkout under this instance root')
-            entry = dict(entry, project=name, environment=self.environment, api_url=config['api_url'], secrets_root=config.get('secrets_root', '/srv/secrets'))
+            entry = dict(entry, project=name, environment=self.environment, api_url=config['api_url'], secrets_root=config.get('secrets_root', '/srv/secrets'), permissions=list(self.permissions), auto_test_install=config.get('auto_test_install',False))
             self.managers[name] = Manager(entry, state)
         if 'blacksheep-bridge' not in self.managers:
             raise ValueError('Bridge must be registered')
@@ -257,17 +384,30 @@ class Registry:
     def request(self, data):
         if data.get('environment') is not None and data['environment'] != self.environment:
             raise ValueError('This instance serves only environment=' + self.environment)
-        if data.get('action') == 'projects':
+        action=data.get('action')
+        if action not in self.permissions: raise ValueError('Action is not permitted by this instance configuration')
+        if action in FILE_ACTIONS:
+            project=data.get('project')
+            if project is not None and project not in self.managers: raise ValueError('Unknown project')
+            files=Files(self.managers[project].repo) if project else self.files
+            with self.file_guard:
+                with (self.state/'deploy.lock').open('a') as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    path=data.get('path','')
+                    if action in ('list','scan'): result=files.list(path,action=='scan',data.get('offset',0),data.get('limit',200))
+                    elif action=='read': result=files.read(path)
+                    elif action=='write': result=files.write(data)
+                    elif action=='mkdir': result=files.mkdir(path)
+                    else: result=files.search(path,data.get('query'),data.get('offset',0))
+                    return dict(ok=True,environment=self.environment,**result)
+        if action == 'projects':
             return {'ok': True, 'environment': self.environment, 'default_project': 'blacksheep-bridge', 'projects': [
                 {'project': name, 'branch': manager.config['branch'],
-                 'environments': [self.environment],
-                 'actions': ['pull', 'test', 'install', 'status'] if name == 'blacksheep-bridge' else ['pull', 'status']}
+                 'environments': [self.environment], 'actions': manager.actions()}
                 for name, manager in sorted(self.managers.items())]}
         project = data.get('project', 'blacksheep-bridge')
         if not isinstance(project, str) or project not in self.managers:
             raise ValueError('Unknown project; request action=projects for registered names')
-        if data.get('action') in ('test', 'install') and project != 'blacksheep-bridge':
-            raise ValueError('Test/install is configured only for blacksheep-bridge; other projects support pull/status')
         reply = self.managers[project].request(data)
         if data.get('action') == 'status' and reply.get('job', {}).get('project', 'blacksheep-bridge') != project:
             raise ValueError('Job belongs to a different project')
@@ -278,8 +418,8 @@ class Handler(socketserver.StreamRequestHandler):
         self.request.settimeout(5)
         trace = [trace_event('request_received')]
         try:
-            raw = self.rfile.readline(4097)
-            if len(raw) > 4096 or not raw.endswith(b'\n'):
+            raw = self.rfile.readline(MAX_REQUEST_BYTES+1)
+            if len(raw) > MAX_REQUEST_BYTES or not raw.endswith(b'\n'):
                 raise ValueError('Invalid request size')
             data = json.loads(raw)
             if not isinstance(data, dict):
@@ -289,7 +429,7 @@ class Handler(socketserver.StreamRequestHandler):
             reply = {'ok': False, 'error': str(e)[:2000]}
         trace.append(trace_event('response_ready', reply.get('ok') is True))
         reply['trace'] = trace
-        self.wfile.write(json.dumps(reply).encode() + b'\n')
+        self.wfile.write(json.dumps(reply,ensure_ascii=False).encode() + b'\n')
 
 if __name__ == '__main__':
     import argparse
@@ -299,7 +439,7 @@ if __name__ == '__main__':
     config_path = Path(args.config).resolve()
     config = json.loads(config_path.read_text())
     application = Path(__file__).resolve().parents[1]
-    if config.get('schema_version') != 3 or Path(config['application_root']).resolve() != application:
+    if config.get('schema_version') != 4 or Path(config['application_root']).resolve() != application:
         raise RuntimeError('Bootstrap this instance before starting its worker')
     if Path(config['project_root']).resolve() != application.parent:
         raise RuntimeError('Project root must belong to this installation')

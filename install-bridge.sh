@@ -12,7 +12,7 @@ import json,re,sys
 from pathlib import Path
 from urllib.parse import urlsplit
 config=json.loads(Path(sys.argv[1]).read_text());source=Path(sys.argv[2])
-if config.get('schema_version')!=3 or Path(config['application_root']).resolve()!=source:raise SystemExit('Configuration does not belong to this installation')
+if config.get('schema_version')!=4 or Path(config['application_root']).resolve()!=source:raise SystemExit('Configuration does not belong to this installation')
 environment=config['environment'];url=urlsplit(config['api_url'])
 if not re.fullmatch(r'[a-z][a-z0-9-]*',environment) or url.scheme!='http' or not re.fullmatch(r'[a-zA-Z0-9.-]+',url.netloc) or not re.fullmatch(r'/[a-zA-Z0-9/_-]*',url.path or '/'):
  raise SystemExit('Invalid instance configuration')
@@ -25,7 +25,7 @@ API_PATH=${INSTANCE_VALUES[1]}
 API_HOST=${INSTANCE_VALUES[2]}
 SECRETS_ROOT=${INSTANCE_VALUES[3]}
 SERVICE="blacksheep-bridge-$ENVIRONMENT"
-for f in public/index.php templates/response.php services/diagnostic_service.py deploy/blacksheep-bridge.service; do
+for f in public/index.php templates/response.php services/diagnostic_service.py services/file_access.py deploy/blacksheep-bridge.service; do
   [[ -f "$SOURCE/$f" && ! -L "$SOURCE/$f" ]] || { echo "Missing or unexpected file: $f"; exit 1; }
 done
 [[ ! -L "$SOURCE/var" ]]
@@ -135,7 +135,8 @@ def call(suffix='',data=None,key=None):
  except urllib.error.HTTPError as e:return e.code,e.headers.get_content_type(),e.read().decode()
 status,kind,text=call();d=json.loads(text)
 assert status==200 and kind=='application/json' and d['api']=='Blacksheep Bridge',d
-assert d['requests'][2]['actions']==['pull','test','install','status','projects'],d
+management=next(item for item in d['requests'] if item.get('header')=='X-Bridge-Deploy-Token')
+assert all(a in management['actions'] for a in ['pull','install','status','projects']),d
 assert token not in text,'Discovery exposed credential'
 status,kind,text=call('?view=html')
 assert status==200 and kind=='text/html' and '<h1>Bridge diagnostics</h1>' in text
@@ -145,8 +146,8 @@ for suffix in ('?test=php','?test=chain','?test=status'):
 status,kind,text=call('?view=html&test=php')
 assert status==200 and kind=='text/html' and 'blacksheep-bridge-php' in text
 for key in (None,token+'-wrong'):
- status,kind,text=call(data={'operation':'command','command':'whoami'},key=key);assert status==401,text
-status,kind,text=call(data={'operation':'command','command':'whoami'},key=token)
+ status,kind,text=call(data={'operation':'echo','message':'Installer authentication check'},key=key);assert status==401,text
+status,kind,text=call(data={'operation':'echo','message':'Installer authentication check'},key=token)
 assert status==200 and json.loads(text)['ok'] is True,text
 print('PASS: JSON discovery, external HTML template, diagnostics and shared-token authentication')
 PY

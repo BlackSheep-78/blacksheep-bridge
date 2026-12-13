@@ -10,6 +10,7 @@ from pathlib import Path
 
 SOCKET = Path(os.environ.get("BRIDGE_SOCKET", str(Path(__file__).resolve().parents[1] / "var/run/diagnostic/bridge.sock")))
 LIMIT = 8192
+ALLOW_COMMANDS = True
 COMMANDS = {
     "pwd": ["/usr/bin/pwd"],
     "whoami": ["/usr/bin/whoami"],
@@ -37,6 +38,8 @@ class Handler(socketserver.StreamRequestHandler):
                 trace.append({'file': 'services/diagnostic_service.py', 'step': 'echo_generated', 'ok': True})
                 result = {"ok": True, "service": "blacksheep-bridge-python", "message": message}
             elif operation == "command":
+                if not ALLOW_COMMANDS:
+                    raise ValueError("Diagnostic commands are disabled for this instance")
                 command = data.get("command")
                 if not isinstance(command, str) or command not in COMMANDS:
                     result = {"ok": False, "error": "Command not supported", "allowed_commands": list(COMMANDS)}
@@ -69,8 +72,9 @@ if __name__ == "__main__":
     config_path = Path(args.config).resolve()
     config = json.loads(config_path.read_text())
     root = Path(__file__).resolve().parents[1]
-    if config.get('schema_version') != 3 or Path(config['application_root']).resolve() != root or config_path != root / 'var/config/instance.json':
+    if config.get('schema_version') != 4 or Path(config['application_root']).resolve() != root or config_path != root / 'var/config/instance.json':
         raise RuntimeError('Configuration must belong to this installation')
+    ALLOW_COMMANDS = config.get('allow_diagnostic_commands',False) is True
     SOCKET = root / 'var/run/diagnostic/bridge.sock'
     # systemd creates the runtime directory. Refuse to replace an unexpected file.
     if SOCKET.exists() or SOCKET.is_symlink():

@@ -16,7 +16,7 @@ class Fixture(unittest.TestCase):
   self.initial=self.commit('initial','echo Installed > installed\n');self.repos={};self.managers={}
   for env in ('dev','live'):
    repo=self.root/env/'blacksheep-bridge';repo.parent.mkdir();self.cmd('git','clone',str(self.origin),str(repo));self.repos[env]=repo
-   config={'repository':str(repo),'origin':str(self.origin),'branch':self.cmd('git','-C',str(repo),'symbolic-ref','--short','HEAD'),'environment':env,'project':'blacksheep-bridge','api_url':'http://'+env+'.example.invalid/'}
+   config={'repository':str(repo),'origin':str(self.origin),'branch':self.cmd('git','-C',str(repo),'symbolic-ref','--short','HEAD'),'environment':env,'permissions':list(m.AUTHORING_ACTIONS),'installer':'install-bridge.sh','project':'blacksheep-bridge','api_url':'http://'+env+'.example.invalid/'}
    self.managers[env]=Manager(config,self.root/(env+'-state'))
  def cmd(self,*args):return subprocess.check_output(args,stderr=subprocess.STDOUT,text=True).strip()
  def head(self,env):return self.cmd('git','-C',str(self.repos[env]),'rev-parse','HEAD')
@@ -85,7 +85,7 @@ class IsolationTests(Fixture):
 class RegistryTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)/'instance'
-  self.config={'environment':'dev','project_root':str(self.root),'api_url':'http://dev.example.invalid/','projects':{'blacksheep-bridge':{'repository':str(self.root/'blacksheep-bridge'),'origin':'example','branch':'main'}}}
+  self.config={'permissions':list(m.AUTHORING_ACTIONS),'environment':'dev','project_root':str(self.root),'api_url':'http://dev.example.invalid/','projects':{'blacksheep-bridge':{'repository':str(self.root/'blacksheep-bridge'),'origin':'example','branch':'main'}}}
  def registry(self):return m.Registry(self.config,self.root/'jobs')
  def test_discovery_advertises_only_local_environment(self):
   reply=self.registry().request({'action':'projects'});self.assertEqual(reply['environment'],'dev');self.assertEqual(reply['projects'][0]['environments'],['dev']);self.assertNotIn('origin',json.dumps(reply))
@@ -116,9 +116,9 @@ class WorkerProcessTests(Fixture):
    with socket.socket(socket.AF_UNIX) as sock:
     sock.settimeout(2);sock.connect(str(self.repos[env]/'var/run/deploy/deploy.sock'));sock.sendall((json.dumps(data)+'\n').encode());return json.loads(sock.makefile('rb').readline())
   for env,repo in self.repos.items():
-   (repo/'services').mkdir();shutil.copyfile(Path(__file__).parent/'services/deploy_manager.py',repo/'services/deploy_manager.py')
+   (repo/'services').mkdir();shutil.copyfile(Path(__file__).parent/'services/deploy_manager.py',repo/'services/deploy_manager.py');shutil.copyfile(Path(__file__).parent/'services/file_access.py',repo/'services/file_access.py')
    (repo/'var/config').mkdir(parents=True);(repo/'var/run/deploy').mkdir(parents=True)
-   config={'schema_version':3,'environment':env,'application_root':str(repo),'project_root':str(repo.parent),'api_url':'http://'+env+'.example.invalid/','projects':{'blacksheep-bridge':dict(self.managers[env].config)}}
+   config={'schema_version':4,'permissions':list(m.AUTHORING_ACTIONS),'environment':env,'application_root':str(repo),'project_root':str(repo.parent),'api_url':'http://'+env+'.example.invalid/','projects':{'blacksheep-bridge':dict(self.managers[env].config)}}
    path=repo/'var/config/instance.json';path.write_text(json.dumps(config))
    process=subprocess.Popen([sys.executable,str(repo/'services/deploy_manager.py'),'--config',str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE);workers[env]=process
    def stop(p=process):

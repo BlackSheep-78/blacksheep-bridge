@@ -1,21 +1,21 @@
-# Blacksheep Bridge — current application files
+# Blacksheep Bridge files
 
 | Path | Purpose |
 | --- | --- |
-| public/index.php | Configured API entry point; connects to this installation's sockets only. |
+| public/index.php | Configured API entry point, discovery and permitted management-action forwarding. |
 | templates/response.php | HTML response template. |
 | services/diagnostic_service.py | Local diagnostic worker. |
-| services/deploy_manager.py | Local pull/test/install/status executor and project registry. |
-| deploy/blacksheep-bridge.service | Diagnostic unit template; bootstrap substitutes its own root. |
-| deploy/blacksheep-deploy.service | Deployment unit template; bootstrap substitutes its own root. |
-| install-deploy.sh | Manual bootstrap: --environment NAME --url URL. Generates only this installation's config. |
-| install-bridge.sh | Applies this installation's diagnostic service and Apache route using local config. |
-| test_deploy.py | Independent-instance tests, including a real worker process test when Unix sockets are permitted. |
-| var/config/instance.json | Generated, untracked, root-owned instance configuration. |
-| var/run/ | This installation's diagnostic and deployment sockets. |
-| var/jobs/ | This installation's jobs, locks and exact-commit test receipts. |
-| docs/MIGRATION.md | Current activation instructions and validation limits. |
+| services/deploy_manager.py | Per-instance permissions, registry, asynchronous Git/install jobs and source API routing. |
+| services/file_access.py | Bounded source-file operations with no symlink traversal and version-checked atomic writes. |
+| deploy/blacksheep-bridge.service | Diagnostic unit template. |
+| deploy/blacksheep-deploy.service | Management worker unit template. |
+| install-deploy.sh | Per-instance bootstrap; requires --environment, --profile and --url. |
+| install-bridge.sh | Applies this installation's diagnostic service and Apache route from config. |
+| test_deploy.py | Independent-instance and worker tests. |
+| test_files.py | Source file, Git authoring and permission-boundary tests. |
+| var/config/instance.json | Generated, untracked, root-owned schema-4 configuration and permissions. |
+| var/run/ | This installation's diagnostic and management sockets. |
+| var/jobs/ | Local jobs, locks and exact-commit test receipts. |
+| docs/MIGRATION.md | Current protocol, limits, activation commands and validation status. |
 
-Source saved on 13 December 2026. Revised source has not yet been activated or API-tested on the user's server. Earlier shared-worker test results do not validate this design.
-
-Configured URLs: http://dev.bridge.blacksheep-node-c04fe.com/ and http://live.bridge.blacksheep-node-c04fe.com/. Both serve public/index.php at the hostname root. The live hostname requires DNS pointing to the server.
+No obsolete bridge.php entry point remains in the project root or public folder. Both configured hostnames serve public/index.php at their root. This source update is not yet activated on the server.

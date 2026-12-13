@@ -5,7 +5,7 @@ $bridgeView = isset($_GET['view']) ? $_GET['view'] : 'json';
 unset($_GET['view']);
 $bridgeRoot = dirname(__DIR__);
 $instance = json_decode(@file_get_contents($bridgeRoot . '/var/config/instance.json'), true);
-if (!is_array($instance) || !isset($instance['schema_version'], $instance['application_root'], $instance['environment'], $instance['api_url'], $instance['secrets_root']) || $instance['schema_version'] !== 3 || realpath($instance['application_root']) !== realpath($bridgeRoot)) {
+if (!is_array($instance) || !isset($instance['schema_version'], $instance['application_root'], $instance['environment'], $instance['api_url'], $instance['secrets_root'], $instance['permissions'], $instance['profile']) || $instance['schema_version'] !== 4 || realpath($instance['application_root']) !== realpath($bridgeRoot)) {
     header('Content-Type: application/json; charset=utf-8');
     http_response_code(503);
     echo json_encode(array('ok' => false, 'error' => 'Instance configuration unavailable; bootstrap this installation'));
@@ -16,7 +16,16 @@ $bridgeUrl = parse_url($instance['api_url'], PHP_URL_PATH) ?: '/';
 $secretsRoot = rtrim($instance['secrets_root'], '/');
 $trace = array(array('file' => 'public/index.php', 'step' => 'php_reached', 'ok' => true));
 function bridge_respond($response) {
-    global $bridgeView, $trace, $bridgeUrl;
+    global $bridgeView, $trace, $bridgeUrl, $bridgeActions, $instance;
+    if (isset($response['requests'][2]['parameters'])) {
+        if (!in_array('test', $bridgeActions, true)) unset($response['requests'][2]['parameters']['test']);
+        if (!in_array('read', $bridgeActions, true)) unset($response['requests'][2]['parameters']['files']);
+        if (!in_array('diff', $bridgeActions, true)) unset($response['requests'][2]['parameters']['git']);
+    }
+    if (isset($response['requests']) && empty($instance['allow_diagnostic_commands'])) {
+        unset($response['requests'][1]);
+        $response['requests'] = array_values($response['requests']);
+    }
     $response['trace'] = $trace;
     $responseJson = json_encode($response, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     if ($bridgeView === 'html') {
@@ -37,12 +46,12 @@ if (!is_string($bridgeView) || !in_array($bridgeView, array('json', 'html'), tru
 // The same operation lists drive discovery and request validation.
 $allowHttpDeployment = !empty($instance['allow_http_deployment']);
 $bridgeTests = array('php', 'socket', 'chain', 'ping', 'status', 'echo');
-$bridgeActions = array('pull', 'test', 'install', 'status', 'projects');
+$bridgeActions = isset($instance['permissions']) && is_array($instance['permissions']) ? $instance['permissions'] : array();
 $bridgeCommands = array('pwd', 'whoami', 'uname -s', 'python3 --version');
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
     header('Content-Type: application/json; charset=utf-8');
     bridge_respond(array(
-        'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.4',
+        'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.5',
         'trace_scope' => 'Observed request steps only; job.trace records asynchronous execution. This is not a dry run or a complete dependency inventory.',
         'environment' => $bridgeEnvironment,
         'deployment_endpoint' => $instance['api_url'],
@@ -64,25 +73,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
                 'example' => array('operation' => 'command', 'command' => 'whoami')),
             array('method' => 'POST', 'content_type' => 'application/json', 'header' => 'X-Bridge-Deploy-Token',
                 'actions' => $bridgeActions,
-                'environments' => array('pull' => $bridgeEnvironment, 'test' => $bridgeEnvironment, 'install' => $bridgeEnvironment),
+                'environment' => $bridgeEnvironment,
+                'profile' => $instance['profile'],
+                'limits' => array('file_bytes' => 524288, 'request_bytes' => 786432),
                 'environment_required' => false,
                 'project_selection' => array('parameter' => 'project', 'default' => 'blacksheep-bridge',
                     'discovery' => array('action' => 'projects'),
                     'description' => 'Authenticate and request projects for current registered names, branches and supported actions. Secrets is not a project.'),
                 'parameters' => array('projects' => array('action' => 'projects'),
+                    'files' => array('actions' => array('list','scan','read','search','write','mkdir'), 'scope' => 'Configured root; project optionally selects a registered repository. Available only when listed in actions.',
+                        'read' => array('action'=>'read','path'=>'relative/path'),
+                        'write' => array('action'=>'write','path'=>'relative/path','content'=>'UTF-8 text or base64','encoding'=>'utf-8 or base64','expected_sha256'=>'Hash returned by read; new files instead require create=true')),
+                    'git' => array('diff' => array('action'=>'diff','project'=>'registered project','paths'=>array('selected/file')),
+                        'commit' => array('action'=>'commit','paths'=>array('selected/file'),'expected_head'=>'from diff','expected_snapshot'=>'from diff','message'=>'commit message','author'=>array('name'=>'author name','email'=>'author email')),
+                        'push' => array('action'=>'push','expected_head'=>'exact commit to publish')),
                     'pull' => array('action' => 'pull', 'environment' => $bridgeEnvironment, 'project' => 'Registered name returned by projects'),
                     'test' => array('action' => 'test', 'environment' => $bridgeEnvironment, 'commit' => 'Full commit hash from this instance pull'),
                     'install' => array('action' => 'install', 'environment' => $bridgeEnvironment, 'project' => 'blacksheep-bridge only, within this instance', 'commit' => 'Required: full 40-character commit hash from successful pull'),
                     'status' => array('action' => 'status', 'project' => 'Same project used to submit the job', 'job_id' => 'Required: 32-character job ID from pull/install')),
-                'workflow' => array('Submit local pull; poll until succeeded', 'Submit local test for that commit; poll until succeeded',
-                    'Submit local install for the tested commit; receive job_id', 'Poll status until succeeded and health_check is passed'),
+                'workflow' => array('Submit local pull; poll until succeeded',
+                    'Authoring profile: test exact commit, then install. Deployment profile: install tests Bridge internally.',
+                    'Poll status until succeeded'),
                 'job_states' => array('queued', 'running', 'succeeded', 'failed', 'interrupted'))
         ),
         'errors' => array('400' => 'Invalid request', '401' => 'Missing or invalid token',
             '403' => 'HTTPS required when HTTP deployment disabled', '405' => 'Unsupported method',
             '413' => 'Request too large', '422' => 'Deployment worker rejected request',
             '502' => 'Invalid backend response', '503' => 'Backend or token configuration unavailable'),
-        'next' => 'Pull, test and install within this instance only. Poll each job. Worker updates require manual bootstrap of this instance.'
+        'next' => 'Use only advertised actions. File and Git authoring is available in the authoring profile; deployment profile allows pull/install and job status only. Poll asynchronous jobs. Worker updates require manual bootstrap.'
     ));
     exit;
 }
@@ -110,17 +128,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
         fail_bridge(401, 'Invalid deployment token');
     }
     trace_bridge('deployment_token_validated');
-    $rawDeploy = file_get_contents('php://input', false, null, 0, 4097);
-    if ($rawDeploy === false || strlen($rawDeploy) > 4096) fail_bridge(413, 'Request too large');
+    $rawDeploy = file_get_contents('php://input', false, null, 0, 786433);
+    if ($rawDeploy === false || strlen($rawDeploy) > 786432) fail_bridge(413, 'Request too large');
     $deploy = json_decode($rawDeploy, true);
     if (!is_array($deploy) || !isset($deploy['action']) || !in_array($deploy['action'], $bridgeActions, true)) {
-        fail_bridge(400, 'Use projects, pull, test, install or status');
+        fail_bridge(400, 'Action is unavailable in this instance; consult discovery actions');
     }
     $worker = @stream_socket_client('unix://' . $bridgeRoot . '/var/run/deploy/deploy.sock', $errno, $errstr, 3);
     if (!$worker) fail_bridge(503, 'Deployment manager unavailable');
     trace_bridge('deployment_socket_connected');
-    stream_set_timeout($worker, 5);
-    $wire = json_encode($deploy) . "\n";
+    stream_set_timeout($worker, 15);
+    $wire = json_encode($deploy, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
     $offset = 0;
     while ($offset < strlen($wire)) {
         $n = fwrite($worker, substr($wire, $offset));
@@ -128,7 +146,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
         $offset += $n;
     }
     trace_bridge('request_sent_to_deployment_worker');
-    $response = fgets($worker, 65536);
+    $response = fgets($worker, 2097152);
     fclose($worker);
     $result = $response === false ? null : json_decode($response, true);
     if (!is_array($result)) fail_bridge(502, 'Invalid deployment response');
@@ -180,6 +198,7 @@ if ($diagnostic || $operation === 'echo') {
     }
     $payload = array('operation' => 'echo', 'message' => $data['message']);
 } elseif ($operation === 'command') {
+    if (empty($instance['allow_diagnostic_commands'])) fail_bridge(403, 'Diagnostic commands are disabled for this instance');
     if (!isset($data['command']) || !is_string($data['command']) || strlen($data['command']) > 1000 || !in_array($data['command'], $bridgeCommands, true)) {
         fail_bridge(400, 'Provide a command string of at most 1000 bytes');
     }
