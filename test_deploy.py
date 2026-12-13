@@ -229,6 +229,17 @@ class WorkerUpdateTests(Fixture):
    code=up.update(config,job['job_id'])
   saved=json.loads((state/(job['job_id']+'.json')).read_text());self.assertEqual(code,1 if fail else 0);self.assertEqual(saved['state'],'failed' if fail else 'succeeded');self.assertFalse((state/'worker-update.pending').exists());self.assertEqual(install.call_args.args[0][2:],['--environment','dev','--profile','authoring','--url','http://dev.example.invalid/'])
 
+class ApplicationInstallerTests(Fixture):
+ def test_new_fixed_application_installer_is_discovered(self):
+  manager=self.managers['dev'];manager.config.update(project='blacksheep-storm');manager.config.pop('installer',None)
+  self.assertNotIn('install',manager.actions())
+  (manager.repo/'install.sh').write_text('#!/bin/bash\ntrue\n')
+  self.assertIn('install',manager.actions());self.assertEqual(manager.config['installer'],'install.sh')
+ def test_symlink_application_installer_is_not_discovered(self):
+  manager=self.managers['dev'];manager.config.update(project='blacksheep-storm');manager.config.pop('installer',None)
+  (manager.repo/'install.sh').symlink_to(manager.repo/'install-bridge.sh')
+  self.assertNotIn('install',manager.actions())
+
 class RepositoryCreationTests(unittest.TestCase):
  def setUp(self):
   spec=importlib.util.spec_from_file_location('provision',Path(__file__).parent/'services/repository_provision.py');self.p=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.p)
