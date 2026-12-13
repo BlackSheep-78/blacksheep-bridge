@@ -1,5 +1,7 @@
 <?php
-// Presentation only: $response and $responseJson are supplied by the API.
+// Presentation only: record this file when it is actually included.
+$response['trace'][] = array('file' => 'templates/response.php', 'step' => 'html_template_rendered', 'ok' => true);
+$responseJson = json_encode($response, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 ?>
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -53,7 +55,7 @@ async function runTest(label, url, options) {
       summary.textContent = response.ok && data.ok === true ? 'Passed: ' + label : 'Failed: ' + (data.error || 'HTTP ' + response.status);
       if (Array.isArray(data.trace)) data.trace.forEach(step => {
         const item = document.createElement('li');
-        item.textContent = (step.ok ? 'Passed: ' : 'Failed: ') + step.step.replaceAll('_', ' ');
+        item.textContent = (step.ok ? 'Passed: ' : 'Failed: ') + step.step.replaceAll('_', ' ') + (step.file ? ' [' + step.file + ']' : '');
         steps.appendChild(item);
       });
       details.textContent = JSON.stringify(data, null, 2);

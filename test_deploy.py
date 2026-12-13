@@ -17,7 +17,7 @@ class Manager(m.Manager):
         return p.stdout.strip()
     def health(self): pass
 
-class Tests(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
         self.base=Path(self.tmp.name)
@@ -45,6 +45,7 @@ class Tests(unittest.TestCase):
             if job['state'] in ('succeeded','failed'): return job
             time.sleep(.01)
         self.fail('Timed out')
+class Tests(Fixture):
     def test_pull_install_and_status(self):
         commit=self.commit('update','echo Installed\n')
         job=self.wait('pull'); self.assertEqual(job['state'],'succeeded'); self.assertEqual(job['commit'],commit)
@@ -87,7 +88,7 @@ class Tests(unittest.TestCase):
         job={'job_id':'a'*32,'state':'running'}; self.manager.save(job); self.manager.recover()
         self.assertEqual(json.loads((self.manager.state/('a'*32+'.json')).read_text())['state'],'interrupted')
 
-if __name__=='__main__': unittest.main()
+
 
 class RegistryTests(unittest.TestCase):
     def setUp(self):
@@ -128,3 +129,65 @@ class RegistryTests(unittest.TestCase):
     def test_outside_root_registry_rejected(self):
         self.config['projects']['speakify']['repository']='/tmp/outside'
         with self.assertRaises(ValueError):m.Registry(self.config,self.root/'jobs',root=self.root)
+
+class TraceTests(Fixture):
+    def test_pull_trace_records_only_worker(self):
+        job=self.wait('pull')
+        self.assertEqual(job['trace'][-1]['step'], 'job_finished')
+        self.assertTrue(job['trace'][-1]['ok'])
+        self.assertEqual({e['file'] for e in job['trace']}, {'services/deploy_manager.py'})
+        self.assertNotIn('installer_process_started', [e['step'] for e in job['trace']])
+
+    def test_failed_validation_does_not_claim_installer(self):
+        (self.repo/'untracked').write_text('x')
+        job=self.wait('install', commit=self.manager.git('rev-parse','HEAD'))
+        self.assertEqual(job['state'],'failed')
+        self.assertFalse(job['trace'][-1]['ok'])
+        self.assertNotIn('install-bridge.sh', [e['file'] for e in job['trace']])
+
+    def test_installer_reports_own_file_even_on_failure(self):
+        script = "echo 'BRIDGE_TRACE {\"file\":\"install-bridge.sh\",\"step\":\"installer_started\",\"ok\":true}'\nexit 7\n"
+        commit=self.commit('traced failing installer',script);self.wait('pull')
+        job=self.wait('install', commit=commit)
+        self.assertEqual(job['state'],'failed')
+        events=job['trace']
+        names=[e['step'] for e in events]
+        self.assertLess(names.index('installer_process_started'), names.index('installer_started'))
+        self.assertEqual(events[names.index('installer_started')]['file'],'install-bridge.sh')
+
+
+
+class HandlerTraceTests(unittest.TestCase):
+    def invoke(self,cls,payload,server=None):
+        import io
+        from unittest.mock import Mock
+        handler=cls.__new__(cls)
+        handler.request=Mock()
+        handler.server=server
+        handler.rfile=io.BytesIO(json.dumps(payload).encode()+b'\n')
+        handler.wfile=io.BytesIO()
+        handler.handle()
+        return json.loads(handler.wfile.getvalue())
+
+    def test_diagnostic_echo_and_command_include_python_file(self):
+        spec=importlib.util.spec_from_file_location('diagnostic', Path(__file__).parent/'services'/'diagnostic_service.py')
+        diag=importlib.util.module_from_spec(spec);spec.loader.exec_module(diag)
+        for payload in ({'operation':'echo','message':'trace check'}, {'operation':'command','command':'whoami'}, {'operation':'invalid'}):
+            result=self.invoke(diag.Handler,payload)
+            self.assertTrue(all(e['file']=='services/diagnostic_service.py' for e in result['trace']))
+            self.assertEqual(result['trace'][-1]['ok'], result['ok'])
+            if payload['operation']=='echo':self.assertEqual(result['message'],'trace check')
+            if payload['operation']=='command':self.assertEqual(result['exit_code'],0)
+
+    def test_worker_projects_and_errors_include_file(self):
+        from unittest.mock import Mock
+        server=Mock()
+        for fails in (False,True):
+            server.manager.request.side_effect=ValueError('Rejected') if fails else None
+            server.manager.request.return_value={'ok':True,'projects':[]}
+            result=self.invoke(m.Handler,{'action':'projects'},server)
+            self.assertEqual(result['ok'],not fails)
+            self.assertEqual(result['trace'][0]['file'],'services/deploy_manager.py')
+            self.assertEqual(result['trace'][-1]['ok'],not fails)
+
+if __name__=='__main__': unittest.main()

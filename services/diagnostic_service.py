@@ -21,6 +21,7 @@ COMMANDS = {
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.request.settimeout(5)
+        trace = [{'file': 'services/diagnostic_service.py', 'step': 'request_received', 'ok': True}]
         try:
             raw = self.rfile.readline(LIMIT + 1)
             if len(raw) > LIMIT or not raw.endswith(b"\n"):
@@ -33,6 +34,7 @@ class Handler(socketserver.StreamRequestHandler):
                 message = data.get("message", "")
                 if not isinstance(message, str) or len(message) > 1000:
                     raise ValueError("Invalid message")
+                trace.append({'file': 'services/diagnostic_service.py', 'step': 'echo_generated', 'ok': True})
                 result = {"ok": True, "service": "blacksheep-bridge-python", "message": message}
             elif operation == "command":
                 command = data.get("command")
@@ -43,6 +45,7 @@ class Handler(socketserver.StreamRequestHandler):
                         cwd=str(Path(__file__).resolve().parent), stdin=subprocess.DEVNULL,
                         capture_output=True, text=True, timeout=2,
                         env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+                    trace.append({'file': 'services/diagnostic_service.py', 'step': 'diagnostic_command_executed', 'ok': completed.returncode == 0})
                     result = {"ok": completed.returncode == 0, "service": "blacksheep-bridge-python",
                         "operation": "command", "command": command,
                         "stdout": completed.stdout, "stderr": completed.stderr,
@@ -51,6 +54,8 @@ class Handler(socketserver.StreamRequestHandler):
                 raise ValueError("Unknown operation")
         except (ValueError, socket.timeout, OSError, subprocess.TimeoutExpired):
             result = {"ok": False, "error": "Invalid request or diagnostic command failed"}
+        trace.append({'file': 'services/diagnostic_service.py', 'step': 'response_ready', 'ok': result.get('ok') is True})
+        result['trace'] = trace
         try:
             self.wfile.write(json.dumps(result).encode() + b"\n")
         except (BrokenPipeError, ConnectionResetError):

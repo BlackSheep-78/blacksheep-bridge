@@ -12,6 +12,9 @@ import time
 import uuid
 from pathlib import Path
 
+def trace_event(step, ok=True, file='services/deploy_manager.py'):
+    return {'file': file, 'step': step, 'ok': ok}
+
 class Manager:
     def __init__(self, config, state):
         self.config = config
@@ -77,7 +80,7 @@ class Manager:
         with self.guard:
             if self.active:
                 raise ValueError('Another deployment job is running')
-            job = {'job_id': uuid.uuid4().hex, 'project': self.config.get('project', 'blacksheep-bridge'), 'action': op, 'state': 'queued', 'created_at': time.time()}
+            job = {'trace': [trace_event('job_queued')], 'job_id': uuid.uuid4().hex, 'project': self.config.get('project', 'blacksheep-bridge'), 'action': op, 'state': 'queued', 'created_at': time.time()}
             if op == 'install':
                 job['requested_commit'] = commit
             self.save(job)
@@ -97,6 +100,7 @@ class Manager:
             reply = json.load(response)
         if reply.get('ok') is not True or reply.get('message') != 'Deployment health check':
             raise RuntimeError('Post-install bridge health check failed')
+        return reply.get('trace', [])
 
     def run(self, job):
         try:
@@ -104,14 +108,18 @@ class Manager:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 job.update(state='running', started_at=time.time())
                 self.save(job)
+                job.setdefault('trace', []).append(trace_event('job_started'))
                 self.validate()
+                job['trace'].append(trace_event('repository_validated'))
                 before = self.git('rev-parse', 'HEAD')
                 job['previous_commit'] = before
                 if job['action'] == 'pull':
+                    job['trace'].append(trace_event('git_fetch_started'))
                     self.git('fetch', '--no-tags', 'origin', self.config['branch'])
                     target = self.git('rev-parse', 'FETCH_HEAD')
                     self.git('merge', '--ff-only', target)
                     job['commit'] = self.git('rev-parse', 'HEAD')
+                    job['trace'].append(trace_event('git_fast_forward_completed'))
                 else:
                     if before != job['requested_commit']:
                         raise ValueError('Repository commit changed; run pull and review again')
@@ -121,6 +129,8 @@ class Manager:
                     with (self.state / (job['job_id'] + '.log')).open('wb') as log:
                         p = subprocess.Popen(['/bin/bash', str(installer)], cwd=str(self.repo),
                             stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                        job['trace'].append(trace_event('installer_process_started'))
+                        self.save(job)
                         try:
                             p.wait(timeout=600)
                         except subprocess.TimeoutExpired:
@@ -134,12 +144,31 @@ class Manager:
                     job['installer_exit_code'] = p.returncode
                     if p.returncode:
                         raise RuntimeError('Installer failed; inspect log_tail. Existing installer rollback applies.')
-                    self.health()
+                    health_trace = self.health()
+                    if isinstance(health_trace, list):
+                        job['trace'].extend(health_trace)
+                    job['trace'].append(trace_event('post_install_health_passed'))
                     job.update(commit=before, health_check='passed')
                 job['state'] = 'succeeded'
         except Exception as e:
             job.update(state='failed', error=str(e)[:2000])
         finally:
+            # The installer emits its own event only when its script actually starts.
+            log_path = self.state / (job['job_id'] + '.log')
+            if log_path.exists():
+                with log_path.open(errors='replace') as log:
+                    for line in log:
+                        if line.startswith('BRIDGE_TRACE '):
+                            try:
+                                event = json.loads(line[len('BRIDGE_TRACE '):])
+                                if event.get('file') == 'install-bridge.sh' and event.get('step') == 'installer_started':
+                                    events = job.setdefault('trace', [])
+                                    index = next((i + 1 for i, e in enumerate(events) if e['step'] == 'installer_process_started'), len(events))
+                                    events.insert(index, event)
+                                    break
+                            except (ValueError, AttributeError):
+                                pass
+            job.setdefault('trace', []).append(trace_event('job_finished', job.get('state') == 'succeeded'))
             job['finished_at'] = time.time()
             self.save(job)
             with self.guard:
@@ -181,6 +210,7 @@ class Registry:
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.request.settimeout(5)
+        trace = [trace_event('request_received')]
         try:
             raw = self.rfile.readline(4097)
             if len(raw) > 4096 or not raw.endswith(b'\n'):
@@ -191,6 +221,8 @@ class Handler(socketserver.StreamRequestHandler):
             reply = self.server.manager.request(data)
         except Exception as e:
             reply = {'ok': False, 'error': str(e)[:2000]}
+        trace.append(trace_event('response_ready', reply.get('ok') is True))
+        reply['trace'] = trace
         self.wfile.write(json.dumps(reply).encode() + b'\n')
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Configure direct execution from the live Git checkout; do not copy application source.
 set -Eeuo pipefail
+printf '%s\n' 'BRIDGE_TRACE {"file":"install-bridge.sh","step":"installer_started","ok":true}'
 [[ $EUID -eq 0 ]] || { echo 'Run on the server as root.'; exit 1; }
 SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 [[ "$SOURCE" == /srv/apps/blacksheep-bridge ]] || { echo 'Use migrate-layout.sh first; expected /srv/apps/blacksheep-bridge.'; exit 1; }

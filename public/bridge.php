@@ -3,8 +3,10 @@
 header('Cache-Control: no-store');
 $bridgeView = isset($_GET['view']) ? $_GET['view'] : 'json';
 unset($_GET['view']);
+$trace = array(array('file' => 'public/bridge.php', 'step' => 'php_reached', 'ok' => true));
 function bridge_respond($response) {
-    global $bridgeView;
+    global $bridgeView, $trace;
+    $response['trace'] = $trace;
     $responseJson = json_encode($response, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     if ($bridgeView === 'html') {
         header('Content-Type: text/html; charset=utf-8');
@@ -29,7 +31,8 @@ $bridgeCommands = array('pwd', 'whoami', 'uname -s', 'python3 --version');
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
     header('Content-Type: application/json; charset=utf-8');
     bridge_respond(array(
-        'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.2',
+        'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.3',
+        'trace_scope' => 'Observed request steps only; job.trace records asynchronous execution. This is not a dry run or a complete dependency inventory.',
         'description' => 'Discover supported requests here. Supply credentials only in the documented headers.',
         'links' => array('self' => '/openai/bridge', 'html' => '/openai/bridge?view=html'),
         'authentication' => array('type' => 'shared_token', 'diagnostic_header' => 'X-Bridge-Token',
@@ -68,10 +71,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
     exit;
 }
 header('Content-Type: application/json; charset=utf-8');
-$trace = array(array('step' => 'php_reached', 'ok' => true));
 function trace_bridge($step) {
     global $trace;
-    $trace[] = array('step' => $step, 'ok' => true);
+    $trace[] = array('file' => 'public/bridge.php', 'step' => $step, 'ok' => true);
 }
 function fail_bridge($status, $message) {
     global $trace;
@@ -91,6 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     if ($expectedDeploy === false || trim($expectedDeploy) === '' || !hash_equals(trim($expectedDeploy), $providedDeploy)) {
         fail_bridge(401, 'Invalid deployment token');
     }
+    trace_bridge('deployment_token_validated');
     $rawDeploy = file_get_contents('php://input', false, null, 0, 4097);
     if ($rawDeploy === false || strlen($rawDeploy) > 4096) fail_bridge(413, 'Request too large');
     $deploy = json_decode($rawDeploy, true);
@@ -99,6 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     }
     $worker = @stream_socket_client('unix:///srv/apps/blacksheep-bridge/var/run/deploy/deploy.sock', $errno, $errstr, 3);
     if (!$worker) fail_bridge(503, 'Deployment manager unavailable');
+    trace_bridge('deployment_socket_connected');
     stream_set_timeout($worker, 5);
     $wire = json_encode($deploy) . "\n";
     $offset = 0;
@@ -107,10 +111,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
         if ($n === false || $n === 0) fail_bridge(502, 'Deployment request failed');
         $offset += $n;
     }
-    $response = fgets($worker, 16384);
+    trace_bridge('request_sent_to_deployment_worker');
+    $response = fgets($worker, 65536);
     fclose($worker);
     $result = $response === false ? null : json_decode($response, true);
     if (!is_array($result)) fail_bridge(502, 'Invalid deployment response');
+    if (isset($result['trace']) && is_array($result['trace'])) $trace = array_merge($trace, $result['trace']);
+    trace_bridge('deployment_response_received');
     if (isset($result['ok']) && $result['ok'] === false) http_response_code(422);
     bridge_respond($result);
     exit;
@@ -194,8 +201,9 @@ fclose($socket);
 if ($response === false || substr($response, -1) !== "\n" || !is_array(json_decode($response, true))) {
     fail_bridge(502, 'Invalid response from echo service');
 }
-trace_bridge('python_response_received');
 $reply = json_decode($response, true);
+if (isset($reply['trace']) && is_array($reply['trace'])) $trace = array_merge($trace, $reply['trace']);
+trace_bridge('python_response_received');
 if ($diagnostic) {
     if (!isset($reply['ok'], $reply['service'], $reply['message']) || $reply['ok'] !== true || $reply['service'] !== 'blacksheep-bridge-python' || $reply['message'] !== $data['message']) {
         fail_bridge(502, 'Python echo verification failed');
