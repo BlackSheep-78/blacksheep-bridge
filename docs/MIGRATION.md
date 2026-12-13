@@ -1,3 +1,5 @@
+> Migration completed and verified on 13 December 2026. The one-time setup-environments.sh script is retired. The initial activation instructions below are historical. The routine test pipeline now checks only install-bridge.sh and install-deploy.sh.
+
 # Development, live and shared secrets
 
 Source update: 13 December 2026. Saving these files does not perform server migration.

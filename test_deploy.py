@@ -112,7 +112,8 @@ class DeploymentTests(Fixture):
         with patch.object(m.subprocess,'run',return_value=Mock(returncode=0)) as run:
             with patch.object(self.manager,'validate'),patch.object(self.manager,'git',return_value=commit):
                 m.Manager.test_commit(self.manager,job,commit)
-            self.assertEqual(run.call_count,6)
+            self.assertEqual(run.call_count,5)
+            self.assertFalse(any('setup-environments.sh' in arg for call in run.call_args_list for arg in call.args[0]))
             self.assertTrue(all(call.kwargs['cwd']==str(self.dev) for call in run.call_args_list))
         self.assertTrue((self.manager.state/('tested-blacksheep-bridge-'+commit+'.json')).exists())
     def test_failed_tests_do_not_create_receipt(self):

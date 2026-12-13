@@ -96,7 +96,7 @@ class Manager:
             ['/usr/bin/php', '-l', 'templates/response.php'],
             *([
                 '/bin/bash', '-n', script
-            ] for script in ('install-bridge.sh', 'install-deploy.sh', 'setup-environments.sh')),
+            ] for script in ('install-bridge.sh', 'install-deploy.sh')),
         ]
         with (self.state / (job['job_id'] + '.log')).open('ab') as log:
             for command in commands:
@@ -318,7 +318,7 @@ if __name__ == '__main__':
             raise RuntimeError('Unexpected socket path')
         sock.unlink()
     if config.get('schema_version') != 2:
-        raise RuntimeError('Run setup-environments.sh and bootstrap before starting this worker')
+        raise RuntimeError('Environment migration and bootstrap are required before starting this worker')
     manager = Registry(config, '/srv/apps/blacksheep-bridge/var/jobs')
     with socketserver.ThreadingUnixStreamServer(str(sock), Handler) as server:
         os.chmod(sock, 0o660)
