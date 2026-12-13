@@ -300,6 +300,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def files_request(self, data):
         files = self.server.fixture_files
+        if data.get('project') == 'blacksheep-bridge':
+            files = {'deploy': None, 'deploy/worker.service': b'fixture',
+                     'docs': None, 'docs/guide.md': b'fixture', 'public': None,
+                     'public/index.php': b'fixture', 'services': None,
+                     'services/nested': None, 'services/nested/worker.py': b'fixture'}
         path = data['path']
         action = data['action']
         if not isinstance(path, str) or path.startswith('/') or any(p in ('..', '.git', 'var', 'secrets', '.ssh') or p.startswith('.env') for p in path.split('/')):
@@ -325,10 +330,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if action in ('list', 'scan'):
             offset, limit = data.get('offset', 0), data.get('limit', 200)
             if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 500: raise ValueError('Bounds')
-            children = [(key, value) for key, value in sorted(files.items()) if key.startswith(path + '/')]
-            depth_cutoff = action == 'scan' and any(key[len(path)+1:].count('/') > 20 for key, _ in children)
-            if action == 'list': children = [(key, value) for key, value in children if '/' not in key[len(path)+1:]]
-            else: children = [(key, value) for key, value in children if key[len(path)+1:].count('/') <= 20]
+            prefix = path + '/' if path else ''
+            children = [(key, value) for key, value in sorted(files.items()) if key.startswith(prefix)]
+            depth_cutoff = action == 'scan' and any(key[len(prefix):].count('/') > 20 for key, _ in children)
+            if action == 'list': children = [(key, value) for key, value in children if '/' not in key[len(prefix):]]
+            else: children = [(key, value) for key, value in children if key[len(prefix):].count('/') <= 20]
             scan_cutoff = len(children) > 10000
             entries = [{'path': key, 'type': 'directory' if value is None else 'file', 'size': None if value is None else len(value)}
                        for key, value in children[:10000]]

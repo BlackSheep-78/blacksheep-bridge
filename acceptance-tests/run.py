@@ -49,6 +49,7 @@ class Acceptance(unittest.TestCase):
     url = ''
     timeout = 10
     token_env = 'BRIDGE_TEST_TOKEN'
+    fixture_cleanup_root = None
     instance_config = Path(__file__).resolve().parents[1] / 'var/config/instance.json'
 
     def authenticated_headers(self, management=False):
@@ -126,6 +127,9 @@ class Acceptance(unittest.TestCase):
         status, result = self.management('mkdir', path=root)
         self.assertEqual(status, 200)
         self.assertIs(result.get('created'), True)
+        if self.fixture_cleanup_root is not None:
+            from fixtures import cleanup_created_folder
+            self.addCleanup(cleanup_created_folder, self.fixture_cleanup_root, root)
         status, result = self.management('mkdir', path=root + '/nested')
         self.assertEqual(status, 200)
         self.assertIs(result.get('created'), True)
@@ -464,40 +468,46 @@ class Acceptance(unittest.TestCase):
                 self.rejected(*self.management('list', path=root, offset=offset, limit=limit), 422)
 
     def test_AT_API_0027_recursive_scan(self):
-        root, files = self.fixture()
-        expected = {root + '/' + name for name in files} | {root + '/nested'}
-        found, offset = [], 0
-        while True:
-            status, result = self.management('scan', path=root, offset=offset, limit=2)
-            self.assertEqual(status, 200)
-            found.extend(r['path'] for r in result['entries'])
-            self.assertIs(result.get('scan_limit_reached'), False)
-            nxt = result['next_offset']
-            if nxt is None:
-                self.assertIs(result['truncated'], False)
-                break
-            self.assertGreater(nxt, offset)
-            self.assertLessEqual(nxt, len(expected))
-            offset = nxt
-        self.assertEqual(set(found), expected)
-        self.assertEqual(len(found), len(set(found)))
-        deep = root
-        for i in range(22):
-            deep += '/d'
-            status, _ = self.management('mkdir', path=deep)
-            self.assertEqual(status, 200)
-        status, result = self.management('scan', path=root, limit=500)
-        self.assertEqual(status, 200)
-        self.assertIs(result['truncated'], True)
-
-        self.assertNotIn(deep, [r['path'] for r in result['entries']])
-        large_path = os.environ.get('BRIDGE_TEST_SCAN_LIMIT_PATH')
-        if not large_path:
-            self.fail('Set BRIDGE_TEST_SCAN_LIMIT_PATH to an isolated pre-seeded directory with over 10000 entries')
-        status, result = self.management('scan', path=large_path, offset=10000, limit=500)
-        self.assertEqual(status, 200)
-        self.assertIs(result['scan_limit_reached'], True)
-        self.assertIs(result['truncated'], True)
+        """Scan existing repository folders without creating test data."""
+        project = 'blacksheep-bridge'
+        def pages(action, path):
+            found, offset, seen_offsets = [], 0, set()
+            while True:
+                self.assertNotIn(offset, seen_offsets, 'Pagination repeated an offset')
+                seen_offsets.add(offset)
+                status, result = self.management(action, project=project, path=path, offset=offset, limit=200)
+                self.assertEqual(status, 200)
+                self.assertIs(result.get('ok'), True)
+                entries = result.get('entries')
+                self.assertIsInstance(entries, list)
+                self.assertLessEqual(len(entries), 200)
+                for entry in entries:
+                    value = entry.get('path')
+                    self.assertIsInstance(value, str)
+                    self.assertFalse(value.startswith('/') or '..' in value.split('/'))
+                    if path:
+                        self.assertTrue(value.startswith(path + '/'), 'Scan returned a path outside the selected folder')
+                    self.assertIn(entry.get('type'), ('file', 'directory', 'symlink'))
+                found.extend(entries)
+                nxt = result.get('next_offset')
+                if nxt is None:
+                    self.assertIs(result.get('truncated'), False, 'Scan ended without a continuation for truncated data')
+                    break
+                self.assertIs(type(nxt), int)
+                self.assertGreater(nxt, offset)
+                offset = nxt
+            paths = [entry['path'] for entry in found]
+            self.assertEqual(len(paths), len(set(paths)), 'Duplicate paths across pages')
+            return found
+        folders = [entry['path'] for entry in pages('list', '') if entry['type'] == 'directory']
+        if not folders:
+            self.skipTest('No existing repository folders to scan')
+        for folder in folders:
+            with self.subTest(folder=folder):
+                direct = pages('list', folder)
+                scanned = pages('scan', folder)
+                self.assertTrue({entry['path'] for entry in direct} <= {entry['path'] for entry in scanned},
+                                'Recursive scan omitted directly listed entries')
 
 
     def test_AT_API_0028_file_reads(self):

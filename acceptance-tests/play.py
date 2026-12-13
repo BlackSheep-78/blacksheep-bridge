@@ -14,6 +14,7 @@ import unittest
 import urllib.parse
 import uuid
 from run import Acceptance
+from fixtures import file_fixtures
 from history import RecordedResult, save_report, secure_output, redact
 
 DEFAULT_RESULTS = Path.home() / '.local' / 'state' / 'blacksheep-bridge' / 'acceptance-results'
@@ -289,7 +290,8 @@ def execute(path, root, include_live=False, group=None, dry_run=False, color='au
                     if record.get('details'):
                         detail = record['details'].strip().splitlines()[-1]
                     table.row(key, test._testMethodName, record['outcome'], detail)
-        result = unittest.TextTestRunner(stream=stream, verbosity=0, resultclass=DisplayResult).run(suite)
+        with file_fixtures(host['url'], Acceptance):
+            result = unittest.TextTestRunner(stream=stream, verbosity=0, resultclass=DisplayResult).run(suite)
         counts = {outcome: sum(row['outcome'] == outcome for row in result.records) for outcome in ('passed', 'failed', 'error', 'skipped')}
         row = {'run_id': execution_id, 'host': key, 'environment': host['environment'], 'endpoint': host['url'],
                'deployed_commit': host.get('deployed_commit'), 'counts': counts, 'successful': result.wasSuccessful()}
