@@ -245,23 +245,33 @@ def verify(root, color='auto', suite=None):
 @secure_output
 def execute(path, root, include_live=False, group=None, dry_run=False, color='auto'):
     book, targets, excluded, names, timeout, keep = plan(path, include_live, group)
+    verification = book.get('verification')
+    if verification is not None and verification != {'tests': 'all'}:
+        raise ValueError('verification must select tests: all')
     execution_id = uuid.uuid4().hex
     execution_plan = [{'host_id': key, 'test_id': '-'.join(n.split('_')[1:4])}
                       for key, host in targets for n in host['_test_names']]
     table = ConsoleTable(targets, color)
     if dry_run:
+        if verification:
+            local_table = ConsoleTable([('local', {})], color)
+            print('Local verification plan')
+            local_table.header()
+            for source, identifier in verification_catalog().items():
+                local_table.result_row('local', identifier, source.rsplit('.', 1)[-1].replace('test_', '', 1).replace('_', ' '), 'planned')
         table.header()
         for key, host in targets:
             for name in host['_test_names']:
                 table.row(key, name, 'planned')
         if excluded:
             print('Excluded live hosts: ' + ', '.join(excluded))
-        print('Dry run: {} tests planned; no requests sent or reports saved.'.format(len(execution_plan)))
+        print('Dry run: {} verification checks + {} AT-API cases planned; no requests sent or reports saved.'.format(len(verification_catalog()) if verification else 0, len(execution_plan)))
         return 0
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     if excluded:
         print('Excluded live hosts (use --include-live to include): ' + ', '.join(excluded))
+    verification_status = verify(root, color) if verification else None
     table.header()
     rows = []
     for key, host in targets:
@@ -294,7 +304,7 @@ def execute(path, root, include_live=False, group=None, dry_run=False, color='au
         # Continue to the next host even when this host has assertion/connection errors.
     summary = {'schema_version': 2, 'run_id': execution_id, 'plan': execution_plan, 'playbook': book.get('name', path.stem),
                'completed_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-               'excluded_hosts': excluded, 'hosts': rows, 'successful': all(row['successful'] for row in rows)}
+               'excluded_hosts': excluded, 'hosts': rows, 'verification_exit_status': verification_status, 'successful': verification_status in (None, 0) and all(row['successful'] for row in rows)}
     folder = root / 'playbooks'
     folder.mkdir(parents=True, exist_ok=True)
     report = folder / (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '-' + uuid.uuid4().hex + '.json')

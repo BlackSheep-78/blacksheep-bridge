@@ -723,6 +723,17 @@ class PlaybookTests(unittest.TestCase):
         self.write()
         with contextlib.redirect_stdout(io.StringIO()):
             return execute(self.path, self.root / 'results', include_live)
+    def test_configured_verification_failure_still_runs_all_api_cases(self):
+        self.book['verification'] = {'tests': 'all'}
+        with mock.patch('play.verify', return_value=1) as verification:
+            self.assertEqual(self.run_book(), 1)
+        verification.assert_called_once()
+        report = json.loads(next((self.root / 'results' / 'summaries').glob('*.json')).read_text())
+        self.assertEqual(len(report['tests']), case_count())
+        combined = json.loads(next((self.root / 'results' / 'playbooks').glob('*.json')).read_text())
+        self.assertEqual(combined['verification_exit_status'], 1)
+        self.assertFalse(combined['successful'])
+
     def test_all_cases_default_dev(self):
         self.assertEqual(self.run_book(), 0)
         report = json.loads(next((self.root / 'results' / 'summaries').glob('*.json')).read_text())
@@ -990,5 +1001,10 @@ class RegistryTests(unittest.TestCase):
                 else: yield item.id()
         suite = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__])
         self.assertEqual(set(verification_catalog()), set(sources(suite)))
+        book = json.loads(Path(__file__).with_name('all-tests.json').read_text())
+        implemented = {'-'.join(name.split('_')[1:4]) for name in unittest.TestLoader().getTestCaseNames(run.Acceptance)}
+        self.assertEqual(set(book['groups']['tests']['all']), implemented)
+        self.assertEqual(len(book['groups']['tests']['all']), len(implemented))
+        self.assertEqual(book['verification'], {'tests': 'all'})
 
 if __name__ == '__main__': unittest.main()

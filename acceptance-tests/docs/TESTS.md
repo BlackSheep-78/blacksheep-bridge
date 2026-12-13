@@ -15,7 +15,7 @@ Alternatively set BRIDGE_BASE_URL. Python 3 standard library only; no packages r
 
 **50 AT-API cases implemented.** Dev evidence confirms endpoint cases 0001–0025 passed across earlier runs. Hybrid cases 0040 and 0048 passed in the server retry, but their substantive conflict/recovery assertions run local worker code after endpoint discovery; deployed conflict and recovery behavior remains unverified. Of the remaining 23 cases, 22 are blocked by missing disposable fixtures or isolated endpoints, and 0036 is inapplicable on dev and pending on live. No complete deployed acceptance-suite pass is claimed.
 
-**54 VFY checks implemented.** The previous server run confirmed all 52 checks then present passed. The subsequent table-formatting version had 53 checks passing locally. The new registry consistency check increases the inventory to 54; all 54 passed locally after the catalog split; this 54-check version has not yet been rerun on the server. VFY checks are local component/integration checks, including simulated services. They are not 54 additional deployed API tests.
+**55 VFY checks implemented.** The previous server run confirmed all 52 checks then present passed. The subsequent table-formatting version had 53 checks passing locally. The new registry consistency check increases the inventory to 54; the preceding 54-check version passed locally; the additional selection/continuation check is validated separately below. VFY checks are local component/integration checks, including simulated services. They are not 54 additional deployed API tests.
 
 The first six cases have historical dev/live pass evidence from 13 December, with deployed commit unrecorded. Later dev evidence includes the 18-case baseline at a584388 and the nine-case retry after the Git-compatibility update; the retry screenshot confirms its totals but does not show its full commit hash. Live beyond those historical six remains pending.
 
@@ -209,8 +209,7 @@ the original value. This does not sanitize independent server logs, unrelated to
 or arbitrary transformations of secrets. Never enable shell tracing around credentials.
 
 On the dev Linux server, `python3 acceptance-tests/play.py --group dev-auth-worker`
-retries AT-API-0019 through 0025 and the Linux-dependent component cases 0040 and
-0048. It excludes the 18 already-passing cases and fixture-dependent cases.
+runs all local verification checks followed by all 50 AT-API cases. Verification failure does not prevent the AT-API stage from being attempted. Missing prerequisites still produce explicit failures.
 Other filesystem, Git, job and workflow cases still require disposable fixtures;
 automatic token loading does not create those fixtures or claim those cases pass.
 
@@ -223,7 +222,7 @@ AT-API-0040 initializes disposable repositories using `git init` followed by `gi
 
 Use `python3 acceptance-tests/play.py --verify` for the local verification suite.
 It displays HOST, TEST ID, DESCRIPTION and RESULT using the same colored, aligned
-table as `--group dev-auth-worker`. Verification rows use `local` as the host and
+table as `--group dev`. Verification rows use `local` as the host and
 stable VFY IDs loaded from the registry in TESTS.md (separate from AT-API IDs). Full unittest
 source IDs and diagnostics are saved under the results directory's `verification`
 folder. Colors follow `--color auto|always|never` in either mode.
@@ -289,6 +288,8 @@ IDs are permanent: never renumber or reuse them. Add a new ID at the end when ad
 | VFY-0053 | `test_playbook.VerificationTableTests.test_table_counts_failures_subtests_skips_and_report` | table counts failures subtests skips and report | Local pass; new table check, server result not yet reviewed |
 | VFY-0054 | `test_playbook.RegistryTests.test_catalog_registry_matches_executable_checks` | Catalog registry matches executable checks | Local pass; new registry check, server run pending |
 
+| VFY-0055 | `test_playbook.PlaybookTests.test_configured_verification_failure_still_runs_all_api_cases` | Configured verification failure still runs every API case | Focused local validation passed; server run pending |
+
 ## Remaining acceptance work
 
 - Prepare disposable filesystem fixtures for AT-API-0026–0035, including file creation 0031, and verify through the deployed Bridge.
@@ -299,3 +300,8 @@ IDs are permanent: never renumber or reuse them. Add a new ID at the end when ad
 - Record target, actual deployed commit, pass/fail/blocked status and report for each real run. Keep unknown commit values explicit.
 
 No existing AT-API scenario is absent from the source merely because it was not selected. Remaining work includes fixture preparation, deployed execution, and the endpoint-coverage gaps above; the full deployed system is not yet accepted.
+
+
+## Complete selection from all-tests.json
+
+The playbook selects local verification with `verification: {"tests": "all"}` and explicitly lists all 50 AT-API IDs in its all test group. The limited dev-auth-worker recipe is removed. `--group dev` runs both complete lists against dev. The default all recipe selects both target hosts; live remains explicitly gated by `--include-live`. `--verify` alone remains a local-only command.

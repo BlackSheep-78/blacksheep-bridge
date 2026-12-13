@@ -25,7 +25,58 @@
         "@discovery",
         "AT-API-0002"
       ],
-      "all": "all"
+      "all": [
+        "AT-API-0001",
+        "AT-API-0002",
+        "AT-API-0003",
+        "AT-API-0004",
+        "AT-API-0005",
+        "AT-API-0006",
+        "AT-API-0007",
+        "AT-API-0008",
+        "AT-API-0009",
+        "AT-API-0010",
+        "AT-API-0011",
+        "AT-API-0012",
+        "AT-API-0013",
+        "AT-API-0014",
+        "AT-API-0015",
+        "AT-API-0016",
+        "AT-API-0017",
+        "AT-API-0018",
+        "AT-API-0019",
+        "AT-API-0020",
+        "AT-API-0021",
+        "AT-API-0022",
+        "AT-API-0023",
+        "AT-API-0024",
+        "AT-API-0025",
+        "AT-API-0026",
+        "AT-API-0027",
+        "AT-API-0028",
+        "AT-API-0029",
+        "AT-API-0030",
+        "AT-API-0031",
+        "AT-API-0032",
+        "AT-API-0033",
+        "AT-API-0034",
+        "AT-API-0035",
+        "AT-API-0036",
+        "AT-API-0037",
+        "AT-API-0038",
+        "AT-API-0039",
+        "AT-API-0040",
+        "AT-API-0041",
+        "AT-API-0042",
+        "AT-API-0043",
+        "AT-API-0044",
+        "AT-API-0045",
+        "AT-API-0046",
+        "AT-API-0047",
+        "AT-API-0048",
+        "AT-API-0049",
+        "AT-API-0050"
+      ]
     }
   },
   "recipes": {
@@ -81,24 +132,9 @@
       {
         "group": "mixed"
       }
-    ],
-    "dev-auth-worker": [
-      {
-        "hosts": [
-          "dev"
-        ],
-        "tests": [
-          "AT-API-0019",
-          "AT-API-0020",
-          "AT-API-0021",
-          "AT-API-0022",
-          "AT-API-0023",
-          "AT-API-0024",
-          "AT-API-0025",
-          "AT-API-0040",
-          "AT-API-0048"
-        ]
-      }
     ]
+  },
+  "verification": {
+    "tests": "all"
   }
 }

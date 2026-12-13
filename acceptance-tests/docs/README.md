@@ -7,11 +7,10 @@
 Documentation is grouped under `acceptance-tests/docs/`. Run these commands from the repository root in a complete Linux checkout:
 
 ```sh
-python3 acceptance-tests/play.py --verify
-python3 acceptance-tests/play.py --group dev-auth-worker
+python3 acceptance-tests/play.py --group dev
 ```
 
-The first command runs local verification. The second runs the selected nine-case retry group, not every AT-API case. Both use the same result table.
+This command reads all-tests.json, runs every local VFY check, then attempts all 50 AT-API cases against dev. Both stages use the result table. It continues to the AT-API stage even if verification fails. Missing fixture prerequisites remain explicit failures.
 
 Preview all selected dev cases without contacting a host:
 
