@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import io
+import importlib
 import json
 import math
 import os
@@ -168,13 +169,66 @@ class ConsoleTable:
         self.line(('HOST', 'TEST ID', 'DESCRIPTION', 'RESULT'))
         self.line(tuple('-' * width for width in self.widths))
 
-    def row(self, key, name, outcome, details=None):
+    def result_row(self, key, test_id, description, outcome, details=None):
         label, tone = {'passed': ('OK', '32'), 'failed': ('FAIL', '31'),
                        'error': ('ERROR', '31'), 'skipped': ('SKIP', '33'),
                        'planned': ('NOT RUN', '33')}[outcome]
-        self.line((self.aliases[key], '-'.join(name.split('_')[1:4]), test_description(name), label), tone)
+        self.line((self.aliases[key], test_id, description, label), tone)
         if details:
             print('  ' + ' '.join(str(details).split()), file=self.stream, flush=True)
+
+    def row(self, key, name, outcome, details=None):
+        self.result_row(key, '-'.join(name.split('_')[1:4]), test_description(name), outcome, details)
+
+
+@secure_output
+def verify(root, color='auto', suite=None):
+    """Display local verification with the same table as deployed checks."""
+    if suite is None:
+        module = importlib.import_module('test_playbook')
+        suite = unittest.TestLoader().loadTestsFromModule(module)
+    table = ConsoleTable([('local', {'alias': 'local'})], color)
+    print('Local verification')
+    table.header()
+    rows = []
+    class VerificationResult(unittest.TestResult):
+        def startTest(self, test):
+            super().startTest(test)
+            self.prior_failures, self.prior_errors = len(self.failures), len(self.errors)
+            self.prior_skips = len(self.skipped)
+        def _exc_info_to_string(self, err, test):
+            return redact(super()._exc_info_to_string(err, test))
+        def stopTest(self, test):
+            details = None
+            if len(self.errors) > self.prior_errors:
+                outcome, details = 'error', self.errors[-1][1]
+            elif len(self.failures) > self.prior_failures:
+                outcome, details = 'failed', self.failures[-1][1]
+            elif len(self.skipped) > self.prior_skips:
+                outcome, details = 'skipped', self.skipped[-1][1]
+            else:
+                outcome = 'passed'
+            identifier = 'VFY-{:04d}'.format(len(rows) + 1)
+            description = test._testMethodName[5:] if test._testMethodName.startswith('test_') else test._testMethodName
+            description = description.replace('_', ' ')
+            row = {'test_id': identifier, 'source_id': test.id(), 'description': description, 'outcome': outcome}
+            if details:
+                row['details'] = redact(details)
+            rows.append(row)
+            table.result_row('local', identifier, description, outcome, details.strip().splitlines()[-1] if details else None)
+            super().stopTest(test)
+    result = VerificationResult()
+    suite.run(result)
+    counts = {outcome: sum(row['outcome'] == outcome for row in rows) for outcome in ('passed', 'failed', 'error', 'skipped')}
+    print('Verification: {passed} OK, {failed} failed, {error} errors, {skipped} skipped'.format(**counts))
+    successful = result.wasSuccessful()
+    folder = Path(root) / 'verification'
+    folder.mkdir(parents=True, exist_ok=True)
+    report = folder / (uuid.uuid4().hex + '.json')
+    with report.open('x', encoding='utf-8') as stream:
+        json.dump(redact({'tests': rows, 'counts': counts, 'successful': successful}), stream, indent=2)
+    print('Verification report: ' + str(report))
+    return 0 if successful else 1
 
 
 @secure_output
@@ -245,6 +299,7 @@ def execute(path, root, include_live=False, group=None, dry_run=False, color='au
 @secure_output
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--verify', action='store_true', help='Run local verification checks with the result table')
     parser.add_argument('--playbook', type=Path, default=Path(__file__).with_name('all-tests.json'))
     parser.add_argument('--include-live', action='store_true')
     parser.add_argument('--group', help='Named recipe from the playbook')
@@ -253,6 +308,10 @@ def main():
     parser.add_argument('--results-dir', type=Path, default=DEFAULT_RESULTS)
     args = parser.parse_args()
     try:
+        if args.verify:
+            if args.group or args.dry_run or args.include_live:
+                parser.error('--verify runs local checks only; omit group, dry-run and include-live')
+            return verify(args.results_dir, args.color)
         return execute(args.playbook.resolve(), args.results_dir, args.include_live, args.group, args.dry_run, args.color)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))

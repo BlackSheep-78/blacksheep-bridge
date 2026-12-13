@@ -211,3 +211,13 @@ automatic token loading does not create those fixtures or claim those cases pass
 Local verification fixtures support Python 3.8: prefix removal uses a compatible helper rather than Python 3.9-only str.removeprefix.
 
 AT-API-0040 initializes disposable repositories using `git init` followed by `git symbolic-ref HEAD refs/heads/main`, supporting Git versions without `git init -b`.
+
+
+### Consistent verification output
+
+Use `python3 acceptance-tests/play.py --verify` for the local verification suite.
+It displays HOST, TEST ID, DESCRIPTION and RESULT using the same colored, aligned
+table as `--group dev-auth-worker`. Verification rows use `local` as the host and
+VFY sequence numbers (display labels, not permanent acceptance IDs). Full unittest
+source IDs and diagnostics are saved under the results directory's `verification`
+folder. Colors follow `--color auto|always|never` in either mode.
