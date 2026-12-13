@@ -18,6 +18,7 @@ $trace = array(array('file' => 'public/index.php', 'step' => 'php_reached', 'ok'
 function bridge_respond($response) {
     global $bridgeView, $trace, $bridgeUrl, $bridgeActions, $instance;
     if (isset($response['requests'][2]['parameters'])) {
+        if (!in_array('create_repository', $bridgeActions, true)) unset($response['requests'][2]['parameters']['create_repository']);
         if (!in_array('test', $bridgeActions, true)) unset($response['requests'][2]['parameters']['test']);
         if (!in_array('read', $bridgeActions, true)) unset($response['requests'][2]['parameters']['files']);
         if (!in_array('diff', $bridgeActions, true)) unset($response['requests'][2]['parameters']['git']);
@@ -87,6 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
                     'git' => array('diff' => array('action'=>'diff','project'=>'registered project','paths'=>array('selected/file')),
                         'commit' => array('action'=>'commit','paths'=>array('selected/file'),'expected_head'=>'from diff','expected_snapshot'=>'from diff','message'=>'commit message','author'=>array('name'=>'author name','email'=>'author email')),
                         'push' => array('action'=>'push','expected_head'=>'exact commit to publish')),
+                    'create_repository' => array('action'=>'create_repository','project'=>'blacksheep-bridge','owner'=>'GitHub account login','name'=>'new-repository','private'=>true,'description'=>'Optional description; private defaults to true. Returns job_id. Requires protected server GitHub authorization; creates repository, per-repo deploy key, clone and registration. It does not configure a website.'),
                     'pull' => array('action' => 'pull', 'environment' => $bridgeEnvironment, 'project' => 'Registered name returned by projects'),
                     'test' => array('action' => 'test', 'environment' => $bridgeEnvironment, 'suite' => 'internal (default) or acceptance', 'commit' => 'Required for internal tests only: full commit hash from this instance pull',
                         'acceptance_example' => array('action'=>'test','project'=>'blacksheep-bridge','suite'=>'acceptance','playbook'=>'acceptance-tests/all-tests.json','group'=>'dev'),

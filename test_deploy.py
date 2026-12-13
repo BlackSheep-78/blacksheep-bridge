@@ -229,4 +229,57 @@ class WorkerUpdateTests(Fixture):
    code=up.update(config,job['job_id'])
   saved=json.loads((state/(job['job_id']+'.json')).read_text());self.assertEqual(code,1 if fail else 0);self.assertEqual(saved['state'],'failed' if fail else 'succeeded');self.assertFalse((state/'worker-update.pending').exists());self.assertEqual(install.call_args.args[0][2:],['--environment','dev','--profile','authoring','--url','http://dev.example.invalid/'])
 
+class RepositoryCreationTests(unittest.TestCase):
+ def setUp(self):
+  spec=importlib.util.spec_from_file_location('provision',Path(__file__).parent/'services/repository_provision.py');self.p=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.p)
+  self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name)
+  self.app=self.root/'blacksheep-bridge';(self.app/'var/config').mkdir(parents=True)
+  self.config=self.app/'var/config/instance.json';self.secrets=self.root/'secrets';(self.secrets/'blacksheep-bridge').mkdir(parents=True)
+  self.config.write_text(json.dumps({'project_root':str(self.root),'application_root':str(self.app),'secrets_root':str(self.secrets),'environment':'dev','projects':{}}));self.config.chmod(0o640)
+  self.home=self.root/'home';(self.home/'.ssh').mkdir(parents=True);(self.home/'.ssh/github-verified-ed25519').write_text('verified host')
+  self.data={'name':'blacksheep-storm','owner':'BlackSheep-78'}
+ def test_validates_names_and_rejects_credentials_in_requests(self):
+  for extra in ({'name':'../outside'},{'name':'Uppercase'},{'owner':'user/path'},{'private':'false'},{'token':'secret'}):
+   with self.assertRaises(ValueError):self.p.validate(dict(self.data,**extra))
+ def test_missing_credential_stops_before_github(self):
+  with self.assertRaisesRegex(ValueError,'GitHub setup required'):self.p.provision(self.config,self.data,lambda **kw:None)
+ def test_credential_permissions_enforced(self):
+  key=self.secrets/'token';key.write_text('secret');key.chmod(0o644)
+  with self.assertRaises(ValueError):self.p.GitHub(key)
+ def test_credential_symlink_rejected(self):
+  real=self.secrets/'real';real.write_text('secret');real.chmod(0o600);link=self.secrets/'link';link.symlink_to(real)
+  with self.assertRaises(OSError):self.p.GitHub(link)
+ def test_existing_directory_is_preserved(self):
+  path=self.root/'blacksheep-storm';path.mkdir();(path/'existing').write_text('keep')
+  with self.assertRaises(ValueError):self.p.provision(self.config,self.data,lambda **kw:None)
+  self.assertEqual((path/'existing').read_text(),'keep')
+ def test_github_error_does_not_expose_token_or_response_body(self):
+  import urllib.error
+  token=self.secrets/'token';token.write_text('sensitive-credential');token.chmod(0o600)
+  client=self.p.GitHub(token);opener=Mock();opener.open.side_effect=urllib.error.HTTPError('https://api.github.com/user/repos',403,'sensitive-credential',None,io.BytesIO(b'sensitive-credential'))
+  with patch.object(self.p.urllib.request,'build_opener',return_value=opener):
+   with self.assertRaises(RuntimeError) as caught:client.request('POST','/user/repos',{})
+  self.assertNotIn('sensitive-credential',str(caught.exception))
+ def test_success_creates_private_repo_key_clone_and_registration(self):
+  self.exercise(False)
+ def test_wrong_owner_rejected_before_creation(self):
+  self.exercise(True)
+ def exercise(self,wrong_owner):
+  client=Mock();client.request.side_effect=[{'login':'Other' if wrong_owner else 'BlackSheep-78'}, {'full_name':'BlackSheep-78/blacksheep-storm'},{}]
+  def command(args,**kw):
+   if args[0]=='ssh-keygen':
+    key=Path(args[-1]);key.write_text('private-key');Path(str(key)+'.pub').write_text('ssh-ed25519 public-key')
+   out=''
+   if 'symbolic-ref' in args:out='main\n'
+   if '--show-toplevel' in args:out=str(self.root/'blacksheep-storm')+'\n'
+   return Mock(returncode=0,stdout=out)
+  changes=[]
+  with patch.object(self.p,'GitHub',return_value=client),patch.object(self.p.Path,'home',return_value=self.home),patch.object(self.p.subprocess,'run',side_effect=command):
+   if wrong_owner:
+    with self.assertRaisesRegex(ValueError,'owner does not match'):self.p.provision(self.config,self.data,lambda **kw:changes.append(kw))
+    self.assertEqual(client.request.call_count,1);return
+   updated=self.p.provision(self.config,self.data,lambda **kw:changes.append(kw))
+  self.assertIn('blacksheep-storm',updated['projects']);self.assertEqual(updated['projects']['blacksheep-storm']['origin'],'git@github.com:BlackSheep-78/blacksheep-storm.git')
+  self.assertTrue(client.request.call_args_list[1].args[2]['private']);self.assertFalse(client.request.call_args_list[2].args[2]['read_only']);self.assertTrue(changes[-1]['repository_registered']);self.assertNotIn('private-key',json.dumps(changes))
+
 if __name__=='__main__':unittest.main()

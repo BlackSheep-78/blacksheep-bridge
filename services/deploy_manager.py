@@ -18,7 +18,7 @@ import contextlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_access import Files, parts, MAX_REQUEST_BYTES
 
-AUTHORING_ACTIONS = ('projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','diff','commit','push')
+AUTHORING_ACTIONS = ('create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','diff','commit','push')
 DEPLOYMENT_ACTIONS = ('projects','status','pull','install')
 FILE_ACTIONS = ('list','scan','read','search','write','mkdir')
 
@@ -26,7 +26,7 @@ def trace_event(step, ok=True, file='services/deploy_manager.py'):
     return {'file': file, 'step': step, 'ok': ok}
 
 class Manager:
-    def __init__(self, config, state):
+    def __init__(self, config, state, recover=True):
         self.config = config
         self.repo = Path(config['repository']).resolve()
         self.environment = config['environment']
@@ -37,7 +37,8 @@ class Manager:
         self.guard = threading.Lock()
         self.active = None
         self.acceptance_active = None
-        self.recover()
+        if recover:
+            self.recover()
 
     def recover(self):
         for p in self.state.glob('*.json'):
@@ -159,7 +160,7 @@ class Manager:
             else:
                 raise ValueError('Run a successful local test job for this exact commit before installation')
         if self.worker_revision is not None:
-            worker_files = ('services/deploy_manager.py', 'services/worker_update.py', 'services/file_access.py', 'install-deploy.sh', 'deploy/blacksheep-deploy.service')
+            worker_files = ('services/deploy_manager.py', 'services/worker_update.py', 'services/repository_provision.py', 'services/file_access.py', 'install-deploy.sh', 'deploy/blacksheep-deploy.service')
             if self.git('diff', '--name-only', self.worker_revision, commit, '--', *worker_files):
                 self.start_worker_update(job)
                 return
@@ -194,6 +195,7 @@ class Manager:
 
     def actions(self):
         actions = set(self.permissions) - {'projects'}
+        if self.config.get('project', 'blacksheep-bridge') != 'blacksheep-bridge': actions.discard('create_repository')
         if not self.config.get('installer'): actions.discard('install')
         if self.config.get('test_commands') == []: actions.discard('test')
         return sorted(actions)
@@ -382,7 +384,7 @@ class Manager:
             raise ValueError('This instance serves only environment=' + self.environment)
         op = data.get('action')
         if op not in self.permissions: raise ValueError('Action is not permitted by this instance configuration')
-        if op in ('pull', 'test', 'install', 'commit', 'push') and (self.state / 'worker-update.pending').exists():
+        if op in ('create_repository', 'pull', 'test', 'install', 'commit', 'push') and (self.state / 'worker-update.pending').exists():
             pending_id = (self.state / 'worker-update.pending').read_text()
             if re.fullmatch(r'[0-9a-f]{32}', pending_id):
                 self.recover_worker_update(json.loads((self.state / (pending_id + '.json')).read_text()))
@@ -419,7 +421,12 @@ class Manager:
                     f.seek(max(0, log.stat().st_size - 4000))
                     result['log_tail'] = f.read().decode('utf-8', errors='replace')
             return {'ok': True, 'job': result}
-        if op not in ('pull', 'test', 'install', 'commit', 'push'):
+        if op == 'create_repository':
+            if self.config.get('project', 'blacksheep-bridge') != 'blacksheep-bridge':
+                raise ValueError('Repository creation belongs to the Bridge project')
+            from repository_provision import validate
+            validate(data)
+        if op not in ('create_repository', 'pull', 'test', 'install', 'commit', 'push'):
             raise ValueError('Unsupported action')
         if op == 'install' and not self.config.get('installer'): raise ValueError('No installer configured for this project')
         if op == 'test' and self.config.get('test_commands') == []: raise ValueError('No tests configured for this project')
@@ -444,6 +451,8 @@ class Manager:
             job = {'trace': [trace_event('job_queued')], 'job_id': uuid.uuid4().hex, 'project': self.config.get('project', 'blacksheep-bridge'), 'action': op, 'environment': environment, 'state': 'queued', 'created_at': time.time()}
             if op in ('test', 'install'):
                 job['requested_commit'] = commit
+            if op == 'create_repository':
+                job['parameters'] = {k: data[k] for k in ('owner', 'name', 'private', 'description') if k in data}
             if op in ('commit','push'):
                 job['parameters']={k:data[k] for k in ('expected_head','expected_snapshot','paths','message','author') if k in data}
             self.save(job)
@@ -479,7 +488,14 @@ class Manager:
                 job['trace'].append(trace_event('repository_validated'))
                 before = self.git('rev-parse', 'HEAD')
                 job['previous_commit'] = before
-                if job['action'] == 'pull':
+                if job['action'] == 'create_repository':
+                    from repository_provision import provision
+                    def checkpoint(**fields):
+                        job.update(fields)
+                        self.save(job)
+                    updated = provision(self.repo / 'var/config/instance.json', job['parameters'], checkpoint)
+                    self.registry_refresh(updated)
+                elif job['action'] == 'pull':
                     job['trace'].append(trace_event('git_fetch_started'))
                     self.git('fetch', '--no-tags', 'origin', self.config['branch'])
                     target = self.git('rev-parse', 'FETCH_HEAD')
@@ -555,8 +571,27 @@ class Registry:
                 raise ValueError('Repository must be a direct non-symlink checkout under this instance root')
             entry = dict(entry, project=name, environment=self.environment, api_url=config['api_url'], secrets_root=config.get('secrets_root', '/srv/secrets'), permissions=list(self.permissions), auto_test_install=config.get('auto_test_install',False))
             self.managers[name] = Manager(entry, state)
+        for manager in self.managers.values():
+            manager.registry_refresh = self.refresh_projects
         if 'blacksheep-bridge' not in self.managers:
             raise ValueError('Bridge must be registered')
+
+    def refresh_projects(self, config):
+        root = Path(config['project_root']).resolve()
+        with self.file_guard:
+            for name, entry in config['projects'].items():
+                if name in self.managers:
+                    continue
+                if not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name):
+                    raise ValueError('Invalid registered project name')
+                repo = Path(entry['repository'])
+                if repo.is_symlink() or repo.resolve() != root / name:
+                    raise ValueError('Invalid new project checkout')
+                entry = dict(entry, project=name, environment=self.environment, api_url=config['api_url'],
+                             secrets_root=config.get('secrets_root', '/srv/secrets'), permissions=list(self.permissions),
+                             auto_test_install=config.get('auto_test_install', False))
+                self.managers[name] = Manager(entry, self.state, recover=False)
+                self.managers[name].registry_refresh = self.refresh_projects
 
     def request(self, data):
         if data.get('environment') is not None and data['environment'] != self.environment:
