@@ -73,5 +73,11 @@ does not create an installation approval receipt. Existing `test` requests
 without `suite: acceptance` retain their internal-check behavior and require an
 exact commit hash.
 
-Worker changes require the existing local bootstrap procedure before this new
-request is available; pulling the code alone does not refresh the worker.
+Installing this feature on an older worker requires one manual bootstrap. After
+that, API `install` jobs that change worker code hand off to an independent
+systemd updater. It runs the existing instance bootstrap, restarts the worker,
+checks its environment and loaded commit, and finishes the original job. Poll
+that same job ID across the restart; connection failures during the restart can
+be retried. Failed or interrupted updates remain visible in job status. The
+usual exact-commit internal-test receipt is still required before installation.
+A pull alone does not install or restart the worker.

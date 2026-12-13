@@ -103,7 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
             '403' => 'HTTPS required when HTTP deployment disabled', '405' => 'Unsupported method',
             '413' => 'Request too large', '422' => 'Deployment worker rejected request',
             '502' => 'Invalid backend response', '503' => 'Backend or token configuration unavailable'),
-        'next' => 'Use only advertised actions. File and Git authoring is available in the authoring profile; deployment profile allows pull/install and job status only. Poll asynchronous jobs. Worker updates require manual bootstrap.'
+        'next' => 'Use only advertised actions. File and Git authoring is available in the authoring profile; deployment profile allows pull/install and job status only. Poll asynchronous jobs. After the initial bootstrap, install jobs refresh changed worker code through an independent updater; poll the same job ID across the restart.'
     ));
     exit;
 }

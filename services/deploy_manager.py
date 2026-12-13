@@ -42,9 +42,29 @@ class Manager:
     def recover(self):
         for p in self.state.glob('*.json'):
             data = json.loads(p.read_text())
-            if data.get('state') in ('queued', 'running'):
+            if data.get('state') in ('queued', 'running') and data.get('external_worker_update'):
+                self.recover_worker_update(data)
+            elif data.get('state') in ('queued', 'running'):
                 data.update(state='interrupted', error='Deployment manager restarted; inspect before retrying')
                 self.save(data)
+
+    def recover_worker_update(self, job):
+        unit = job.get('updater_unit', '')
+        expected = 'blacksheep-update-' + job.get('environment', '') + '-' + job['job_id']
+        if unit != expected:
+            return
+        probe = subprocess.run(['systemctl', 'is-active', '--quiet', unit],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=10)
+        if probe.returncode:
+            # Re-read: the updater may have published completion during the probe.
+            latest = json.loads((self.state / (job['job_id'] + '.json')).read_text())
+            if latest.get('state') in ('queued', 'running'):
+                latest.update(state='interrupted', error='Independent worker updater stopped; inspect log_tail', finished_at=time.time())
+                self.save(latest)
+            marker = self.state / 'worker-update.pending'
+            if marker.exists() and marker.read_text() == job['job_id']:
+                marker.unlink()
 
     def save(self, data):
         target = self.state / (data['job_id'] + '.json')
@@ -139,13 +159,38 @@ class Manager:
             else:
                 raise ValueError('Run a successful local test job for this exact commit before installation')
         if self.worker_revision is not None:
-            worker_files = ('services/deploy_manager.py', 'services/file_access.py', 'install-deploy.sh', 'deploy/blacksheep-deploy.service')
+            worker_files = ('services/deploy_manager.py', 'services/worker_update.py', 'services/file_access.py', 'install-deploy.sh', 'deploy/blacksheep-deploy.service')
             if self.git('diff', '--name-only', self.worker_revision, commit, '--', *worker_files):
-                raise ValueError('Worker update requires manual bootstrap of this instance')
+                self.start_worker_update(job)
+                return
         self.execute_installer(job, self.repo)
         health_trace = self.health() if self.config.get('project', 'blacksheep-bridge') == 'blacksheep-bridge' else []
         if isinstance(health_trace, list): job['trace'].extend(health_trace)
         job.update(health_check='passed' if self.config.get('project','blacksheep-bridge')=='blacksheep-bridge' else 'not_configured', commit=commit)
+
+    def start_worker_update(self, job):
+        if self.config.get('project', 'blacksheep-bridge') != 'blacksheep-bridge':
+            raise ValueError('Only Bridge can refresh this instance worker')
+        helper = self.repo / 'services/worker_update.py'
+        with Files(self.repo).parent('services/worker_update.py'):
+            if helper.is_symlink() or not helper.is_file():
+                raise ValueError('Worker updater is missing; manual bootstrap is required once')
+        marker = self.state / 'worker-update.pending'
+        with marker.open('x') as pending:
+            pending.write(job['job_id'])
+        job.update(external_worker_update=True, state='running',
+                   updater_unit='blacksheep-update-' + self.environment + '-' + job['job_id'])
+        self.save(job)
+        try:
+            subprocess.run(['systemd-run', '--quiet', '--collect', '--unit=' + job['updater_unit'],
+                            '--property=Type=exec', '--property=RuntimeMaxSec=960',
+                            sys.executable, str(helper), '--config', str(self.repo / 'var/config/instance.json'),
+                            '--job-id', job['job_id']], check=True, timeout=30,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except Exception:
+            marker.unlink()
+            job.pop('external_worker_update', None)
+            raise
 
     def actions(self):
         actions = set(self.permissions) - {'projects'}
@@ -337,6 +382,12 @@ class Manager:
             raise ValueError('This instance serves only environment=' + self.environment)
         op = data.get('action')
         if op not in self.permissions: raise ValueError('Action is not permitted by this instance configuration')
+        if op in ('pull', 'test', 'install', 'commit', 'push') and (self.state / 'worker-update.pending').exists():
+            pending_id = (self.state / 'worker-update.pending').read_text()
+            if re.fullmatch(r'[0-9a-f]{32}', pending_id):
+                self.recover_worker_update(json.loads((self.state / (pending_id + '.json')).read_text()))
+            if (self.state / 'worker-update.pending').exists():
+                raise ValueError('Worker update is in progress; poll its existing job status')
         if op == 'test' and data.get('suite') == 'acceptance':
             return self.acceptance_request(data)
         if op == 'test' and data.get('suite', 'internal') != 'internal':
@@ -359,6 +410,9 @@ class Manager:
             if not p.exists():
                 raise ValueError('Job not found')
             result = json.loads(p.read_text())
+            if result.get('external_worker_update') and result.get('state') in ('queued', 'running'):
+                self.recover_worker_update(result)
+                result = json.loads(p.read_text())
             log = self.state / (job + '.log')
             if log.exists():
                 with log.open('rb') as f:
@@ -447,11 +501,16 @@ class Manager:
                         job['trace'].append(trace_event('instance_tests_passed'))
                     else:
                         self.install(job, before)
+                        if job.get('external_worker_update'):
+                            return
                         job['trace'].append(trace_event('post_install_health_passed'))
                 job['state'] = 'succeeded'
         except Exception as e:
             job.update(state='failed', error=str(e)[:2000])
         finally:
+            if job.get('external_worker_update'):
+                # Independent updater owns completion across the worker restart.
+                return
             # The installer emits its own event only when its script actually starts.
             log_path = self.state / (job['job_id'] + '.log')
             if log_path.exists():
@@ -519,7 +578,7 @@ class Registry:
                     else: result=files.search(path,data.get('query'),data.get('offset',0))
                     return dict(ok=True,environment=self.environment,**result)
         if action == 'projects':
-            return {'ok': True, 'environment': self.environment, 'default_project': 'blacksheep-bridge', 'projects': [
+            return {'ok': True, 'environment': self.environment, 'default_project': 'blacksheep-bridge', 'worker_commit': self.managers['blacksheep-bridge'].worker_revision, 'projects': [
                 {'project': name, 'branch': manager.config['branch'],
                  'environments': [self.environment], 'actions': manager.actions()}
                 for name, manager in sorted(self.managers.items())]}

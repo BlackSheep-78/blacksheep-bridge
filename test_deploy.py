@@ -191,4 +191,42 @@ raise SystemExit(0 if SUCCESS else 1)
   manager.permissions=frozenset(m.DEPLOYMENT_ACTIONS)
   with self.assertRaises(ValueError):manager.request({'action':'test','suite':'acceptance'})
 
+class WorkerUpdateTests(Fixture):
+ def job(self):
+  return {'job_id':'e'*32,'action':'install','environment':'dev','state':'running','requested_commit':self.initial,'trace':[]}
+ def helper(self):
+  repo=self.repos['dev'];(repo/'services').mkdir();(repo/'services/worker_update.py').write_text('# updater\n')
+ def test_worker_update_handoff_uses_independent_systemd_unit(self):
+  self.helper();manager=self.managers['dev'];job=self.job()
+  with patch.object(m.subprocess,'run',return_value=Mock(returncode=0)) as launch:
+   manager.start_worker_update(job)
+  command=launch.call_args.args[0]
+  self.assertEqual(command[0],'systemd-run');self.assertIn('--unit=blacksheep-update-dev-'+job['job_id'],command)
+  self.assertTrue(job['external_worker_update']);self.assertEqual((manager.state/'worker-update.pending').read_text(),job['job_id'])
+ def test_worker_update_launch_failure_removes_pending_marker(self):
+  self.helper();manager=self.managers['dev'];job=self.job()
+  with patch.object(m.subprocess,'run',side_effect=RuntimeError('launch failed')):
+   with self.assertRaises(RuntimeError):manager.start_worker_update(job)
+  self.assertFalse((manager.state/'worker-update.pending').exists());self.assertNotIn('external_worker_update',job)
+ def test_recovery_preserves_live_external_updater(self):
+  manager=self.managers['dev'];job=self.job();job.update(external_worker_update=True,updater_unit='blacksheep-update-dev-'+job['job_id']);manager.save(job)
+  with patch.object(m.subprocess,'run',return_value=Mock(returncode=0)):manager.recover()
+  self.assertEqual(json.loads((manager.state/(job['job_id']+'.json')).read_text())['state'],'running')
+ def test_recovery_marks_dead_updater_interrupted(self):
+  manager=self.managers['dev'];job=self.job();job.update(external_worker_update=True,updater_unit='blacksheep-update-dev-'+job['job_id']);manager.save(job);(manager.state/'worker-update.pending').write_text(job['job_id'])
+  with patch.object(m.subprocess,'run',return_value=Mock(returncode=3)):manager.recover()
+  self.assertEqual(json.loads((manager.state/(job['job_id']+'.json')).read_text())['state'],'interrupted');self.assertFalse((manager.state/'worker-update.pending').exists())
+ def test_external_updater_finishes_same_job_after_bootstrap(self):
+  self.exercise_updater(False)
+ def test_external_updater_preserves_bootstrap_failure(self):
+  self.exercise_updater(True)
+ def exercise_updater(self,fail):
+  spec=importlib.util.spec_from_file_location('updater',Path(__file__).parent/'services/worker_update.py');up=importlib.util.module_from_spec(spec);spec.loader.exec_module(up)
+  root=self.repos['dev'];(root/'var/config').mkdir(parents=True);state=root/'var/jobs';state.mkdir();config=root/'var/config/instance.json';config.write_text(json.dumps({'application_root':str(root),'environment':'dev','profile':'authoring','api_url':'http://dev.example.invalid/'}))
+  job=self.job();job['external_worker_update']=True;(state/(job['job_id']+'.json')).write_text(json.dumps(job));(state/'worker-update.pending').write_text(job['job_id'])
+  sock=Mock();sock.makefile.return_value.readline.return_value=json.dumps({'ok':True,'environment':'dev','worker_commit':self.initial}).encode()+b'\n';context=Mock();context.__enter__=Mock(return_value=sock);context.__exit__=Mock(return_value=False)
+  with patch.object(up,'__file__',str(root/'services/worker_update.py')),patch.object(up.subprocess,'check_output',side_effect=[self.initial+'\n','',self.initial+'\n']),patch.object(up.subprocess,'run',return_value=Mock(returncode=7 if fail else 0)) as install,patch.object(up.socket,'socket',return_value=context):
+   code=up.update(config,job['job_id'])
+  saved=json.loads((state/(job['job_id']+'.json')).read_text());self.assertEqual(code,1 if fail else 0);self.assertEqual(saved['state'],'failed' if fail else 'succeeded');self.assertFalse((state/'worker-update.pending').exists());self.assertEqual(install.call_args.args[0][2:],['--environment','dev','--profile','authoring','--url','http://dev.example.invalid/'])
+
 if __name__=='__main__':unittest.main()
