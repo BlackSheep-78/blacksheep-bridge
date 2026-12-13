@@ -5,6 +5,7 @@ import datetime
 import io
 import json
 import math
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -139,25 +140,81 @@ def plan(path, include_live=False, group=None):
     return book, targets, excluded, [by_id[key] for key in requested], timeout, keep
 
 
-def execute(path, root, include_live=False, group=None, dry_run=False):
+def test_description(name):
+    method = getattr(Acceptance, name)
+    return (method.__doc__ or ' '.join(name.split('_')[4:])).strip().splitlines()[0]
+
+
+class ConsoleTable:
+    """Fixed visible widths; ANSI escapes never participate in padding."""
+    def __init__(self, targets, color='auto', stream=None):
+        self.stream = stream or sys.stdout
+        self.color = color == 'always' or (color == 'auto' and not os.environ.get('NO_COLOR') and self.stream.isatty())
+        self.aliases = {key: str(host.get('alias') or key) for key, host in targets}
+        self.widths = (min(20, max([4] + [len(a) for a in self.aliases.values()])), 16, 48, 8)
+
+    def line(self, values, tone=None):
+        cells = []
+        for value, width in zip(values, self.widths):
+            value = ' '.join(str(value).split())
+            if len(value) > width:
+                value = value[:width - 3] + '...'
+            cells.append(value.ljust(width))
+        if self.color and tone:
+            cells[-1] = '\033[' + tone + 'm' + cells[-1] + '\033[0m'
+        print('  '.join(cells).rstrip(), file=self.stream, flush=True)
+
+    def header(self):
+        self.line(('HOST', 'TEST ID', 'DESCRIPTION', 'RESULT'))
+        self.line(tuple('-' * width for width in self.widths))
+
+    def row(self, key, name, outcome, details=None):
+        label, tone = {'passed': ('OK', '32'), 'failed': ('FAIL', '31'),
+                       'error': ('ERROR', '31'), 'skipped': ('SKIP', '33'),
+                       'planned': ('NOT RUN', '33')}[outcome]
+        self.line((self.aliases[key], '-'.join(name.split('_')[1:4]), test_description(name), label), tone)
+        if details:
+            print('  ' + ' '.join(str(details).split()), file=self.stream, flush=True)
+
+
+def execute(path, root, include_live=False, group=None, dry_run=False, color='auto'):
     book, targets, excluded, names, timeout, keep = plan(path, include_live, group)
     execution_id = uuid.uuid4().hex
     execution_plan = [{'host_id': key, 'test_id': '-'.join(n.split('_')[1:4])}
                       for key, host in targets for n in host['_test_names']]
+    table = ConsoleTable(targets, color)
     if dry_run:
-        print(json.dumps({'group': book.get('name'), 'excluded_hosts': excluded, 'plan': execution_plan}, indent=2))
+        table.header()
+        for key, host in targets:
+            for name in host['_test_names']:
+                table.row(key, name, 'planned')
+        if excluded:
+            print('Excluded live hosts: ' + ', '.join(excluded))
+        print('Dry run: {} tests planned; no requests sent or reports saved.'.format(len(execution_plan)))
         return 0
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     if excluded:
         print('Excluded live hosts (use --include-live to include): ' + ', '.join(excluded))
+    table.header()
     rows = []
     for key, host in targets:
         Acceptance.url, Acceptance.timeout = host['url'], timeout
+        Acceptance.token_env = host.get('token_env', 'BRIDGE_TEST_TOKEN')
         stream = io.StringIO()
         suite = unittest.TestSuite(Acceptance(name) for name in host['_test_names'])
-        result = unittest.TextTestRunner(stream=stream, verbosity=0, resultclass=RecordedResult).run(suite)
-        counts = {outcome: sum(row['outcome'] == outcome for row in result.records) for outcome in ('passed', 'failed', 'error')}
+        class DisplayResult(RecordedResult):
+            def stopTest(self, test):
+                super().stopTest(test)
+                # Subtest failures are recorded by stopTest; ordinary outcomes earlier.
+                record = self.records[-1] if self.records else None
+                if record:
+                    detail = record.get('reason')
+                    if record.get('details'):
+                        detail = record['details'].strip().splitlines()[-1]
+                    table.row(key, test._testMethodName, record['outcome'], detail)
+        result = unittest.TextTestRunner(stream=stream, verbosity=0, resultclass=DisplayResult).run(suite)
+        counts = {outcome: sum(row['outcome'] == outcome for row in result.records) for outcome in ('passed', 'failed', 'error', 'skipped')}
         row = {'run_id': execution_id, 'host': key, 'environment': host['environment'], 'endpoint': host['url'],
                'deployed_commit': host.get('deployed_commit'), 'counts': counts, 'successful': result.wasSuccessful()}
         try:
@@ -167,7 +224,7 @@ def execute(path, root, include_live=False, group=None, dry_run=False):
             row['successful'] = False
             row['report_error'] = str(error)
         rows.append(row)
-        print('{}: {} passed, {} failed, {} errors{}'.format(key, counts['passed'], counts['failed'], counts['error'], ' (report save failed)' if 'report_error' in row else ''))
+        print('{}: {} passed, {} failed, {} errors, {} skipped{}'.format(key, counts['passed'], counts['failed'], counts['error'], counts['skipped'], ' (report save failed)' if 'report_error' in row else ''))
         # Continue to the next host even when this host has assertion/connection errors.
     summary = {'schema_version': 2, 'run_id': execution_id, 'plan': execution_plan, 'playbook': book.get('name', path.stem),
                'completed_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -178,6 +235,8 @@ def execute(path, root, include_live=False, group=None, dry_run=False):
     with report.open('x', encoding='utf-8') as stream:
         json.dump(summary, stream, indent=2)
         stream.write('\n')
+    totals = {outcome: sum(row['counts'][outcome] for row in rows) for outcome in ('passed', 'failed', 'error', 'skipped')}
+    print('Total: {passed} OK, {failed} failed, {error} errors, {skipped} skipped'.format(**totals))
     print('Combined summary: ' + str(report))
     return 0 if summary['successful'] else 1
 
@@ -188,10 +247,11 @@ def main():
     parser.add_argument('--include-live', action='store_true')
     parser.add_argument('--group', help='Named recipe from the playbook')
     parser.add_argument('--dry-run', action='store_true', help='Print execution table without HTTP requests or reports')
+    parser.add_argument('--color', choices=('auto', 'always', 'never'), default='auto', help='Terminal result colors (auto respects NO_COLOR)')
     parser.add_argument('--results-dir', type=Path, default=DEFAULT_RESULTS)
     args = parser.parse_args()
     try:
-        return execute(args.playbook.resolve(), args.results_dir, args.include_live, args.group, args.dry_run)
+        return execute(args.playbook.resolve(), args.results_dir, args.include_live, args.group, args.dry_run, args.color)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
 
