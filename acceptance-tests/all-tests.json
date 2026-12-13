@@ -132,6 +132,16 @@
       {
         "group": "mixed"
       }
+    ],
+    "git-status": [
+      {
+        "hosts": [
+          "dev"
+        ],
+        "tests": [
+          "AT-API-0037"
+        ]
+      }
     ]
   },
   "verification": {
