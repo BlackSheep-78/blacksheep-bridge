@@ -33,3 +33,45 @@ python3 acceptance-tests/play.py --group dev --dry-run
 | inventory.json | Target aliases and endpoints; no secrets |
 
 Server-local token loading requires the target to match the local instance configuration. Explicit environment tokens take priority. Tokens are redacted from runner output and saved reports. Results live outside the checkout under ~/.local/state/blacksheep-bridge/acceptance-results. Full setup, evidence and retention details are in TESTS.md.
+
+
+## Run a playbook through the Bridge API
+
+In the authoring profile, submit an authenticated POST to the Bridge instance:
+
+```json
+{
+  "action": "test",
+  "project": "blacksheep-bridge",
+  "suite": "acceptance",
+  "playbook": "acceptance-tests/all-tests.json",
+  "group": "dev"
+}
+```
+
+This launches `play.py` with the selected JSON playbook and named group. Tests,
+verification checks, and hosts are selected by that playbook; the API keeps no
+separate test list. Omit `group` to use the playbook's default. Playbooks must be
+existing repository-relative JSON files inside `acceptance-tests`; symlinks and
+arbitrary shell commands are rejected. Set `include_live: true` explicitly to
+include live hosts selected by the playbook. Set `dry_run: true` to inspect the
+selection without contacting hosts or executing tests.
+
+The response contains a `job_id`. Poll using:
+
+```json
+{"action":"status","project":"blacksheep-bridge","job_id":"JOB_ID"}
+```
+
+Status includes `queued`, `running`, `succeeded`, `failed`, or `interrupted`,
+plus a bounded `log_tail`. Completed runs include the combined `results`, bounded
+per-case `reports`, and local `verification` results. A failed suite preserves
+its results. API access remains available while the acceptance runner calls
+Bridge. Only one acceptance run can execute at a time. Runs have a one-hour
+limit; worker restart marks an unfinished job interrupted. Acceptance success
+does not create an installation approval receipt. Existing `test` requests
+without `suite: acceptance` retain their internal-check behavior and require an
+exact commit hash.
+
+Worker changes require the existing local bootstrap procedure before this new
+request is available; pulling the code alone does not refresh the worker.

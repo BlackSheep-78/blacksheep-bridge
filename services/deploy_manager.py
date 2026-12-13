@@ -36,6 +36,7 @@ class Manager:
         self.state.mkdir(parents=True, exist_ok=True)
         self.guard = threading.Lock()
         self.active = None
+        self.acceptance_active = None
         self.recover()
 
     def recover(self):
@@ -218,11 +219,128 @@ class Manager:
                  'commit','-m',request['message'])
         job['commit']=self.git('rev-parse','HEAD')
 
+    def acceptance_request(self, data):
+        """Launch the existing playbook runner without holding the deployment lock.
+
+        Acceptance cases call this API themselves, so the normal deployment job
+        lock would prevent them from exercising file and Git actions.
+        """
+        if self.config.get('project', 'blacksheep-bridge') != 'blacksheep-bridge':
+            raise ValueError('Acceptance playbooks belong to the Bridge project')
+        unknown = set(data) - {'action', 'suite', 'project', 'environment', 'playbook', 'group', 'include_live', 'dry_run'}
+        if unknown:
+            raise ValueError('Unknown acceptance parameters: ' + ', '.join(sorted(unknown)))
+        relative = data.get('playbook', 'acceptance-tests/all-tests.json')
+        if not isinstance(relative, str):
+            raise ValueError('playbook must be a repository-relative JSON path')
+        components = parts(relative)
+        path = self.repo
+        for component in components:
+            path = path / component
+            if path.is_symlink():
+                raise ValueError('Playbook symlinks are not allowed')
+        root = (self.repo / 'acceptance-tests').resolve()
+        if root not in path.resolve().parents or path.suffix != '.json' or not path.is_file():
+            raise ValueError('Select an existing JSON playbook inside acceptance-tests')
+        group = data.get('group')
+        if group is not None and (not isinstance(group, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', group)):
+            raise ValueError('group must be a named playbook group')
+        for flag in ('include_live', 'dry_run'):
+            if flag in data and not isinstance(data[flag], bool):
+                raise ValueError(flag + ' must be a boolean')
+        with self.guard:
+            if self.active:
+                raise ValueError('Wait for the current deployment job before starting acceptance tests')
+            if self.acceptance_active:
+                raise ValueError('An acceptance run is already active')
+            self.validate_at(self.repo, clean=True)
+            job = {'trace': [trace_event('acceptance_queued')], 'job_id': uuid.uuid4().hex,
+                   'project': 'blacksheep-bridge', 'action': 'test', 'suite': 'acceptance',
+                   'environment': self.environment, 'state': 'queued', 'created_at': time.time(),
+                   'commit': self.git('rev-parse', 'HEAD'), 'playbook': relative,
+                   'group': group, 'include_live': data.get('include_live', False),
+                   'dry_run': data.get('dry_run', False)}
+            self.save(job)
+            self.acceptance_active = job['job_id']
+            threading.Thread(target=self.run_acceptance, args=(job, path), daemon=True).start()
+            return {'ok': True, 'job_id': job['job_id'], 'state': 'queued', 'suite': 'acceptance'}
+
+    def run_acceptance(self, job, playbook):
+        results = self.state / (job['job_id'] + '-results')
+        try:
+            # Separate lock: test API requests must remain usable during this job.
+            with (self.state / 'acceptance.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                job.update(state='running', started_at=time.time())
+                self.save(job)
+                command = [sys.executable, '-u', str(self.repo / 'acceptance-tests' / 'play.py'),
+                           '--playbook', str(playbook), '--results-dir', str(results), '--color', 'never']
+                if job['group'] is not None:
+                    command.extend(['--group', job['group']])
+                if job['include_live']:
+                    command.append('--include-live')
+                if job['dry_run']:
+                    command.append('--dry-run')
+                env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1', PYTHONUNBUFFERED='1')
+                with (self.state / (job['job_id'] + '.log')).open('wb') as log:
+                    proc = subprocess.Popen(command, cwd=str(self.repo), env=env,
+                                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                            start_new_session=True)
+                    try:
+                        code = proc.wait(timeout=3600)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait()
+                        raise RuntimeError('Acceptance run exceeded its one-hour limit')
+                job['exit_code'] = code
+                summaries = sorted((results / 'playbooks').glob('*.json'))
+                if summaries:
+                    summary = json.loads(summaries[-1].read_text())
+                    job['results'] = summary
+                    # Bounded per-case diagnostics, already redacted by the runner.
+                    details = []
+                    budget = 500000
+                    for host in summary.get('hosts', []):
+                        report = Path(host.get('report', ''))
+                        if results.resolve() not in report.resolve().parents or not report.is_file():
+                            continue
+                        size = report.stat().st_size
+                        if size > budget:
+                            job['details_truncated'] = True
+                            continue
+                        details.append(json.loads(report.read_text()))
+                        budget -= size
+                    job['reports'] = details
+                    verification = list((results / 'verification').glob('*.json'))
+                    if verification and verification[-1].stat().st_size <= budget:
+                        job['verification'] = json.loads(verification[-1].read_text())
+                elif not job['dry_run']:
+                    raise RuntimeError('Acceptance runner produced no combined summary; inspect log_tail')
+                job['state'] = 'succeeded' if code == 0 else 'failed'
+                job['commit_after'] = self.git('rev-parse', 'HEAD')
+                job['commit_changed'] = job['commit_after'] != job['commit']
+                if job['commit_changed']:
+                    job.update(state='failed', error='Repository commit changed during the acceptance run')
+        except Exception as error:
+            job.update(state='failed', error=str(error)[:2000])
+        finally:
+            job['finished_at'] = time.time()
+            job.setdefault('trace', []).append(trace_event('acceptance_finished', job.get('state') == 'succeeded'))
+            with self.guard:
+                try:
+                    self.save(job)
+                finally:
+                    self.acceptance_active = None
+
     def request(self, data):
         if data.get('environment') is not None and data['environment'] != self.environment:
             raise ValueError('This instance serves only environment=' + self.environment)
         op = data.get('action')
         if op not in self.permissions: raise ValueError('Action is not permitted by this instance configuration')
+        if op == 'test' and data.get('suite') == 'acceptance':
+            return self.acceptance_request(data)
+        if op == 'test' and data.get('suite', 'internal') != 'internal':
+            raise ValueError('suite must be internal or acceptance')
         if op in ('git_status','diff'):
             with self.guard:
                 if self.active: raise ValueError('Another job is running')
