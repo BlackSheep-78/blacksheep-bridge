@@ -36,13 +36,18 @@ class RecordedResult(unittest.TextTestResult):
         self.record(test, 'error', err)
 
 
-def save_report(root, environment, endpoint, commit, result, keep=20):
+def save_report(root, environment, endpoint, commit, result, keep=20, execution_id=None, host_id=None):
     root = Path(root)
     summaries, details = root / 'summaries', root / 'details'
     summaries.mkdir(parents=True, exist_ok=True)
     details.mkdir(parents=True, exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc)
     run_id = now.strftime('%Y%m%dT%H%M%S%fZ') + '-' + uuid.uuid4().hex
+    report_id = run_id
+    run_id = execution_id or run_id
+    if execution_id is not None:
+        for record in result.records:
+            record.update(run_id=run_id, host_id=host_id)
     scope = {'environment': environment, 'endpoint': endpoint}
     previous = {}
     for path in sorted(summaries.glob('*.json'), reverse=True):
@@ -57,11 +62,11 @@ def save_report(root, environment, endpoint, commit, result, keep=20):
         row['previous_outcome'] = previous.get(row['test_id'])
         row['regression'] = row['previous_outcome'] == 'passed' and row['outcome'] in ('failed', 'error')
         rows.append(row)
-    summary = {'schema_version': 1, 'run_id': run_id, 'completed_at': now.isoformat(),
+    summary = {'schema_version': 1, 'run_id': run_id, 'report_id': report_id, 'host_id': host_id, 'completed_at': now.isoformat(),
                **scope, 'deployed_commit': commit, 'successful': result.wasSuccessful(), 'tests': rows}
     # Exclusive creation: existing runs are never overwritten.
     for folder, report in [(details, {**summary, 'tests': result.records}), (summaries, summary)]:
-        with (folder / (run_id + '.json')).open('x', encoding='utf-8') as stream:
+        with (folder / (report_id + '.json')).open('x', encoding='utf-8') as stream:
             json.dump(report, stream, indent=2)
             stream.write('\n')
     # Retention is scoped to the same environment AND endpoint.
@@ -72,4 +77,4 @@ def save_report(root, environment, endpoint, commit, result, keep=20):
             matching.append(path)
     for path in matching[keep:]:
         path.unlink()
-    return summaries / (run_id + '.json')
+    return summaries / (report_id + '.json')

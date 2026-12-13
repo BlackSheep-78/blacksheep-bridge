@@ -32,32 +32,37 @@ Every completed suite run saves a unique JSON summary under `~/.local/state/blac
 
 History starts at the first run; no earlier results are fabricated. Interrupted processes may not produce a report. A history write failure makes the command fail. Retention and pass-to-fail transitions were verified locally with synthetic results; this is not evidence that the remote API passes.
 
-## Playbook execution (recommended)
+## Groups, recipes and multiple hosts
 
-From the repository folder on Windows:
-
-```sh
-py -3 acceptance-tests/play.py
-```
-
-This loads `all-tests.json`, selects every API acceptance test discovered in `run.py`, and uses the real host addresses in `inventory.json`. No URL needs to be typed. Newly added Acceptance test methods are included automatically. This means all API acceptance cases, not the separate worker unit tests or the local execution-layer checks.
-
-The inventory contains dev and live addresses taken from `docs/MIGRATION.md` on 13 December 2026. Their current public reachability has not been verified. The all-tests playbook targets all inventory hosts; live/production hosts are explicitly excluded unless you add `--include-live`:
+Run from the repository folder in Windows Git Bash (Linux: replace `py -3` with `python3`):
 
 ```sh
-py -3 acceptance-tests/play.py --include-live
+py -3 acceptance-tests/play.py --group dev
+py -3 acceptance-tests/play.py --group all --include-live
+py -3 acceptance-tests/play.py --group mixed --include-live
+py -3 acceptance-tests/play.py --group all --include-live --dry-run
 ```
 
-On Linux use `python3` instead of `py -3`. Select a different JSON playbook with `--playbook PATH`. A playbook sets `hosts` to `"all"` or a list of inventory names, `tests` to `"all"` or a list of stable IDs, `timeout_seconds` and `keep_details`. Its inventory path resolves relative to that playbook file. Inventory environments are dev, development, test, staging, live or production; live and production require the explicit flag. Credentials are not stored or sent by this suite. URLs cannot contain credentials, query strings or fragments.
+`inventory.json` is the expandable host registry. It starts with dev and live over HTTP. Add additional named hosts there. `all` automatically includes new hosts and newly discovered API tests. Live/production hosts require `--include-live`; excluded hosts are listed and never counted as passing. Current six cases check discovery, health and rejection responses and send no credentials or deployment operation.
 
-Each host runs sequentially. Assertion failures and request errors are recorded and execution continues to the next host. Invalid configuration is rejected before making requests. Exit 0 means every executed host passed and its reports saved; exit 1 means a host failed or its report could not be saved; exit 2 means invalid configuration or an execution-layer error. Excluded live hosts are listed, not reported as passing. Terminal output shows one counts line per host without long tracebacks. Details remain available in the retained JSON files.
+`all-tests.json` defines schema-version-2 typed entity groups and execution recipes:
 
-Per-host history uses the same environment-and-endpoint scope as direct execution. Combined small summaries are retained indefinitely under `playbooks/` beside `summaries/` and `details/`. `--results-dir` changes the shared durable destination. `deployed_commit` is null until a verified full server hash is supplied in the inventory; the runner never substitutes its own checkout version. Historical configuration/connection errors are retained as genuine runs, not erased to create a passing baseline.
+- `groups.hosts`: lists of inventory host IDs, `@other-group` references, or `"all"`.
+- `groups.tests`: lists of permanent test IDs, `@other-group` references, or `"all"`.
+- `recipes`: named lists of selections. Each selection pairs `hosts` with `tests`, expanding their Cartesian product. A `{ "group": "recipe-name" }` entry includes another recipe.
+- Each recipe can contain different selections: all tests on dev and only health tests on live, for example. It does not force the same tests onto every host.
+- Duplicate host/test pairs execute once. Unknown references and selected cyclic groups/recipes fail before HTTP requests. Configuration is resolved before live exclusions.
 
-Nine local execution-layer checks passed: all six API cases against a local fixture, explicit live inclusion, host/test selection, continuation after an unreachable host, invalid hosts/IDs/options, placeholder rejection, regression history and retention. Run these checks with:
+Examples shipped: `dev`, `live`, `all`, `mixed` (six tests on dev, three on live), and `combined` (includes dev and mixed with duplicates removed). `--group` chooses the recipe; `default_group` is all. Without `--include-live`, the default runs dev only. `--dry-run` prints the execution table without requests or reports. `--playbook PATH` chooses another configuration; its inventory path resolves relative to that file. Schema-version-1 playbooks remain supported.
+
+One fresh `run_id` identifies a whole recipe execution. The combined report, each per-host report and each test result carry it. Test rows also carry `host_id` and permanent `test_id`. Each host report has a separate `report_id` for unique filenames, preventing collisions when several hosts share an endpoint. Every execution gets a new ID, even for the same recipe. Combined reports preserve the expanded execution table; historical runs do not depend on later group edits.
+
+Summaries remain under `summaries/`, bounded details under `details/`, combined reports under `playbooks/` in the durable results directory described above. `--results-dir PATH` overrides the destination. History and regression matching remain scoped to environment and endpoint. Combined and per-host summaries are retained indefinitely. Detailed reports retain the latest configured count per environment/endpoint. No backup is configured. Interrupted processes may leave partial host reports without a completed combined report.
+
+Hosts execute sequentially; failures continue to subsequent hosts. Exit 0 means executed tests passed and reports saved; exit 1 indicates test/report failure; exit 2 indicates invalid configuration/execution error. A verified full deployed commit can be supplied per host in inventory; otherwise it stays unknown. No deployment or Git action is performed by the runner.
+
+Local verification: 13 execution-layer tests passed using local HTTP fixtures, including mixed selections, nested groups, duplicate removal, cycles, future hosts, shared run IDs, dry-run, failure continuation, history and retention. These are separate from the six API acceptance cases. This update has not run against public dev/live hosts.
 
 ```sh
 py -3 -m unittest discover -s acceptance-tests -p test_playbook.py -v
 ```
-
-These local checks do not contact the public inventory hosts. No actual development/live acceptance result is claimed, and no Git commit, push or deployment was performed by adding this layer.
