@@ -94,6 +94,18 @@ class DeploymentTests(Fixture):
             if len(calls)==1:raise RuntimeError('Health failed')
         self.manager.health=health;job=self.wait('install',commit=commit)
         self.assertEqual(job['state'],'failed');self.assertEqual(job['rollback'],'succeeded');self.assertEqual(self.head(self.live),self.initial)
+    def test_next_job_accepted_after_terminal_status(self):
+        save=self.manager.save
+        def delayed_save(job):
+            save(job)
+            if job.get('state') == 'succeeded':
+                # Give the polling client time to observe the terminal record before save returns.
+                time.sleep(.05)
+        self.manager.save=delayed_save
+        job=self.wait('pull')
+        self.assertEqual(job['state'],'succeeded')
+        self.assertEqual(self.wait('test',commit=job['commit'])['state'],'succeeded')
+
     def test_concurrent_job_refused(self):
         self.manager.active='busy'
         with self.assertRaises(ValueError):self.manager.request({'action':'pull','environment':'dev'})

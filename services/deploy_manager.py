@@ -247,9 +247,13 @@ class Manager:
                                 pass
             job.setdefault('trace', []).append(trace_event('job_finished', job.get('state') == 'succeeded'))
             job['finished_at'] = time.time()
-            self.save(job)
+            # Publish completion while holding the same guard used to accept the next job.
+            # A caller that sees terminal status can then submit without a stale busy flag.
             with self.guard:
-                self.active = None
+                try:
+                    self.save(job)
+                finally:
+                    self.active = None
 
 class Registry:
     """Explicit project registry generated locally by bootstrap, not client-supplied paths."""
