@@ -979,4 +979,16 @@ class VerificationTableTests(unittest.TestCase):
             self.assertEqual(len(report['tests']), 4)
             self.assertTrue(all('source_id' in row for row in report['tests']))
 
+class RegistryTests(unittest.TestCase):
+    def test_catalog_registry_matches_executable_checks(self):
+        from play import verification_catalog
+        import sys
+        def sources(suite):
+            for item in suite:
+                if isinstance(item, unittest.TestSuite):
+                    for source in sources(item): yield source
+                else: yield item.id()
+        suite = unittest.TestLoader().loadTestsFromModule(sys.modules[__name__])
+        self.assertEqual(set(verification_catalog()), set(sources(suite)))
+
 if __name__ == '__main__': unittest.main()

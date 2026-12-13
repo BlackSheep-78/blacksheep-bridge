@@ -7,6 +7,7 @@ import importlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sys
 import unittest
@@ -181,12 +182,22 @@ class ConsoleTable:
         self.result_row(key, '-'.join(name.split('_')[1:4]), test_description(name), outcome, details)
 
 
+def verification_catalog():
+    text = (Path(__file__).parent / 'docs' / 'TESTS.md').read_text(encoding='utf-8')
+    rows = re.findall(r'^\| (VFY-\d{4}) \| `([^`]+)` \|', text, re.MULTILINE)
+    if not rows or len({identifier for identifier, source in rows}) != len(rows) or len({source for identifier, source in rows}) != len(rows):
+        raise ValueError('TESTS.md verification registry is missing or has duplicate IDs')
+    return {source: identifier for identifier, source in rows}
+
+
 @secure_output
 def verify(root, color='auto', suite=None):
     """Display local verification with the same table as deployed checks."""
+    catalog = None
     if suite is None:
         module = importlib.import_module('test_playbook')
         suite = unittest.TestLoader().loadTestsFromModule(module)
+        catalog = verification_catalog()
     table = ConsoleTable([('local', {'alias': 'local'})], color)
     print('Local verification')
     table.header()
@@ -208,7 +219,7 @@ def verify(root, color='auto', suite=None):
                 outcome, details = 'skipped', self.skipped[-1][1]
             else:
                 outcome = 'passed'
-            identifier = 'VFY-{:04d}'.format(len(rows) + 1)
+            identifier = catalog[test.id()] if catalog is not None else 'VFY-{:04d}'.format(len(rows) + 1)
             description = test._testMethodName[5:] if test._testMethodName.startswith('test_') else test._testMethodName
             description = description.replace('_', ' ')
             row = {'test_id': identifier, 'source_id': test.id(), 'description': description, 'outcome': outcome}
