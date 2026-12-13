@@ -31,3 +31,33 @@ Every completed suite run saves a unique JSON summary under `~/.local/state/blac
 `--environment` is required. `--deployed-commit` accepts a verified full server commit hash; without it the report explicitly records null (unknown), never guesses from the runner checkout. Each test records passed, failed (assertion), or error (e.g. connection/JSON error), duration, previous outcome and a regression marker when the previous outcome was passed. Previous outcomes are matched only within the same environment and endpoint. Detailed exceptions are in bounded detailed reports; summaries retain error type without traceback.
 
 History starts at the first run; no earlier results are fabricated. Interrupted processes may not produce a report. A history write failure makes the command fail. Retention and pass-to-fail transitions were verified locally with synthetic results; this is not evidence that the remote API passes.
+
+## Playbook execution (recommended)
+
+From the repository folder on Windows:
+
+```sh
+py -3 acceptance-tests/play.py
+```
+
+This loads `all-tests.json`, selects every API acceptance test discovered in `run.py`, and uses the real host addresses in `inventory.json`. No URL needs to be typed. Newly added Acceptance test methods are included automatically. This means all API acceptance cases, not the separate worker unit tests or the local execution-layer checks.
+
+The inventory contains dev and live addresses taken from `docs/MIGRATION.md` on 13 December 2026. Their current public reachability has not been verified. The all-tests playbook targets all inventory hosts; live/production hosts are explicitly excluded unless you add `--include-live`:
+
+```sh
+py -3 acceptance-tests/play.py --include-live
+```
+
+On Linux use `python3` instead of `py -3`. Select a different JSON playbook with `--playbook PATH`. A playbook sets `hosts` to `"all"` or a list of inventory names, `tests` to `"all"` or a list of stable IDs, `timeout_seconds` and `keep_details`. Its inventory path resolves relative to that playbook file. Inventory environments are dev, development, test, staging, live or production; live and production require the explicit flag. Credentials are not stored or sent by this suite. URLs cannot contain credentials, query strings or fragments.
+
+Each host runs sequentially. Assertion failures and request errors are recorded and execution continues to the next host. Invalid configuration is rejected before making requests. Exit 0 means every executed host passed and its reports saved; exit 1 means a host failed or its report could not be saved; exit 2 means invalid configuration or an execution-layer error. Excluded live hosts are listed, not reported as passing. Terminal output shows one counts line per host without long tracebacks. Details remain available in the retained JSON files.
+
+Per-host history uses the same environment-and-endpoint scope as direct execution. Combined small summaries are retained indefinitely under `playbooks/` beside `summaries/` and `details/`. `--results-dir` changes the shared durable destination. `deployed_commit` is null until a verified full server hash is supplied in the inventory; the runner never substitutes its own checkout version. Historical configuration/connection errors are retained as genuine runs, not erased to create a passing baseline.
+
+Nine local execution-layer checks passed: all six API cases against a local fixture, explicit live inclusion, host/test selection, continuation after an unreachable host, invalid hosts/IDs/options, placeholder rejection, regression history and retention. Run these checks with:
+
+```sh
+py -3 -m unittest discover -s acceptance-tests -p test_playbook.py -v
+```
+
+These local checks do not contact the public inventory hosts. No actual development/live acceptance result is claimed, and no Git commit, push or deployment was performed by adding this layer.
