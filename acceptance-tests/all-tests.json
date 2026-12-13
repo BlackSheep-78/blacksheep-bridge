@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "name": "all-tests",
+  "inventory": "inventory.json",
+  "hosts": "all",
+  "tests": "all",
+  "timeout_seconds": 10,
+  "keep_details": 20
+}
