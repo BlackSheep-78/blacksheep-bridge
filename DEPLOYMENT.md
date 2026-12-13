@@ -1,3 +1,23 @@
+# Deployment status — 12 December 2026
+
+The instructions below are historical and must not be used as the current deployment procedure.
+
+## Current source layout
+
+The API is public/bridge.php, presentation is templates/response.php, Python services are in services/, and systemd definitions are in deploy/. Current installers require /srv/apps/blacksheep-bridge. The current source uses the shared credential at /srv/apps/secrets/blacksheep-bridge/token, outside Git. This is a description of source configuration, not verification of the live server.
+
+## Deployment readiness
+
+The newer docs/MIGRATION.md specifies separate /srv/dev and /srv/apps checkouts but explicitly says implementation is pending. Current scripts still target /srv/apps. Its older migration commands are historical too. A deployment procedure implementing the agreed separation must be completed and tested before treating that design as ready.
+
+Before deployment: verify the laptop/GitHub/server versions and actual paths; reconcile legacy files without removing anything still used; confirm runtime files are untracked; implement and validate the intended environment selection, commit promotion, health checks and rollback. Changes to the deployment worker require manual SSH handling.
+
+The runtime exclusion /var/ has been added to the Drive .gitignore. This does not untrack files already in Git and does not change laptop or server copies. See FILE_MAP.md for the inventory and remaining issues.
+
+---
+
+## Historical deployment guide (preserved for reference)
+
 # Blacksheep Bridge — pull / install / status
 
 Updated 2026-12-12: filenames now describe their purpose. No server deployment has been performed.
@@ -72,3 +92,4 @@ Job records survive worker restart. In-flight records become interrupted rather 
 10 local tests passed: pull/install/status success, commit mismatch rejection, dirty checkout rejection, installer failure reporting, invalid request rejection, origin mismatch rejection, concurrent-job rejection, divergence rejection, failed health reporting, interrupted-job recovery.
 
 Python parsing, Bash syntax and PHP tree-sitter syntax parsing passed. A PHP runtime is not installed in the build environment; actual php -l and live Apache/systemd checks run in the existing server installer. No live deployment was attempted.
+

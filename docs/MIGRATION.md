@@ -2,6 +2,23 @@
 
 This update supersedes earlier JSON-discovery and template attachments. Core remains planned and is not required for the bridge to run. The project manifest records the future Core link without trying to load a nonexistent Core.
 
+## Revised folder design — 12 December 2026
+
+This design supersedes the single-checkout workflow below. Implementation is pending: the emailed installers and deployment worker still pull directly into /srv/apps. Do not treat those scripts as implementing this separation.
+
+| Purpose | Root | Project copies |
+| --- | --- | --- |
+| Live applications | /srv/apps | blacksheep-bridge, blacksheep-systems, speakify |
+| Development and testing | /srv/dev | blacksheep-bridge, blacksheep-systems, speakify |
+
+Each project has two independent Git checkouts of the same upstream repository, with the same project directory name under each root. Existing live application paths stay under /srv/apps. Development edits and tests run under /srv/dev.
+
+Development web endpoints must point only to the development project's public directory, with separate access, service instances, configuration, databases and writable runtime data. Never point development at live databases or reuse production write credentials. Keep credentials outside Git. Existing live secrets remain at their currently configured location until an explicit migration changes it.
+
+Deployment must promote the exact tested commit to the corresponding live project; pulling live source is a deployment action, not a development action. Record the previous live commit and preserve runtime data. Verify health after deployment and define rollback before enabling this workflow.
+
+Required implementation changes: register development and live paths separately; make environment selection explicit in worker jobs/status; prevent routine development pulls from targeting live paths; update bootstrap, installers, service/web configuration and tests. Bridge self-updates require special handling because its worker manages deployment. The older execution steps below remain historical and must be revised before use with this design.
+
 ## Laptop: stage the new layout before replacing moved files
 
 Run in the existing repository (Git Bash on Windows). Stop on any error.
