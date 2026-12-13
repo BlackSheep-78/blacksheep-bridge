@@ -1,0 +1,86 @@
+{
+  "schema_version": 2,
+  "inventory": "inventory.json",
+  "default_group": "all",
+  "timeout_seconds": 10,
+  "keep_details": 20,
+  "groups": {
+    "hosts": {
+      "development": [
+        "dev"
+      ],
+      "production": [
+        "live"
+      ],
+      "everywhere": [
+        "@development",
+        "@production"
+      ]
+    },
+    "tests": {
+      "discovery": [
+        "AT-API-0001"
+      ],
+      "health": [
+        "@discovery",
+        "AT-API-0002"
+      ],
+      "all": "all"
+    }
+  },
+  "recipes": {
+    "all": [
+      {
+        "hosts": "all",
+        "tests": "all"
+      }
+    ],
+    "dev": [
+      {
+        "hosts": [
+          "@development"
+        ],
+        "tests": [
+          "@all"
+        ]
+      }
+    ],
+    "live": [
+      {
+        "hosts": [
+          "@production"
+        ],
+        "tests": [
+          "@all"
+        ]
+      }
+    ],
+    "mixed": [
+      {
+        "hosts": [
+          "dev"
+        ],
+        "tests": [
+          "@all"
+        ]
+      },
+      {
+        "hosts": [
+          "live"
+        ],
+        "tests": [
+          "@health",
+          "AT-API-0006"
+        ]
+      }
+    ],
+    "combined": [
+      {
+        "group": "dev"
+      },
+      {
+        "group": "mixed"
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "hosts": {
+    "dev": {"url": "http://dev.bridge.blacksheep-node-c04fe.com/", "environment": "dev", "deployed_commit": null},
+    "live": {"url": "http://live.bridge.blacksheep-node-c04fe.com/", "environment": "live", "deployed_commit": null}
+  }
+}
