@@ -15,7 +15,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
-from history import RecordedResult, save_report
+from history import RecordedResult, save_report, register_secret, secure_output
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -49,11 +49,27 @@ class Acceptance(unittest.TestCase):
     url = ''
     timeout = 10
     token_env = 'BRIDGE_TEST_TOKEN'
+    instance_config = Path(__file__).resolve().parents[1] / 'var/config/instance.json'
 
     def authenticated_headers(self, management=False):
         token = os.environ.get(self.token_env)
+        if not token and self.token_env == 'BRIDGE_TEST_TOKEN':
+            config_path = self.instance_config
+            if config_path.is_file():
+                try:
+                    config = json.loads(config_path.read_text(encoding='utf-8'))
+                    # Only use a local instance credential for its own configured endpoint.
+                    if config.get('api_url', '').rstrip('/') != self.url.rstrip('/'):
+                        self.fail('Local instance endpoint does not match test endpoint; supply an explicit token environment variable')
+                    secret_path = Path(config['secrets_root']) / 'blacksheep-bridge' / 'token'
+                    if not secret_path.is_absolute() or secret_path.is_symlink():
+                        self.fail('Local token file must be absolute and not a symlink')
+                    token = secret_path.read_text(encoding='utf-8').strip()
+                except (OSError, ValueError, KeyError, TypeError):
+                    self.fail('Cannot load token from local instance configuration')
         if not token:
-            self.fail('Authenticated case requires environment variable ' + self.token_env)
+            self.fail('Authenticated case requires environment variable ' + self.token_env + ' or a matching local instance configuration')
+        register_secret(token)
         return {'X-Bridge-Deploy-Token' if management else 'X-Bridge-Token': token}
 
     def management(self, action, **fields):
@@ -1360,6 +1376,7 @@ class Acceptance(unittest.TestCase):
                          'Deployment checkout differs from the edited source')
 
 
+@secure_output
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url', default=os.environ.get('BRIDGE_BASE_URL'))

@@ -1,12 +1,61 @@
 """Append-only run summaries; bounded detailed test diagnostics."""
 import datetime
+import contextlib
+import functools
+import os
+import sys
+import urllib.parse
 import json
 from pathlib import Path
 import time
 import unittest
 import uuid
 
+_SECRETS = set()
+
+
+def register_secret(value):
+    if value:
+        _SECRETS.add(value)
+
+
+def redact(value):
+    secrets = _SECRETS | {v for k, v in os.environ.items() if k.startswith('BRIDGE_') and 'TOKEN' in k and v}
+    if isinstance(value, str):
+        variants = set()
+        for secret in secrets:
+            variants.update((secret, urllib.parse.quote(secret, safe=''), json.dumps(secret)[1:-1]))
+        for secret in sorted(variants, key=len, reverse=True):
+            value = value.replace(secret, '[REDACTED]')
+        return value
+    if isinstance(value, dict):
+        return {redact(k): redact(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact(v) for v in value]
+    return value
+
+
+class RedactedStream:
+    def __init__(self, stream):
+        self.stream = stream
+    def write(self, text):
+        return self.stream.write(redact(text))
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
+def secure_output(function):
+    @functools.wraps(function)
+    def wrapped(*args, **kwargs):
+        with contextlib.redirect_stdout(RedactedStream(sys.stdout)), contextlib.redirect_stderr(RedactedStream(sys.stderr)):
+            return function(*args, **kwargs)
+    return wrapped
+
+
 class RecordedResult(unittest.TextTestResult):
+    def _exc_info_to_string(self, err, test):
+        return redact(super()._exc_info_to_string(err, test))
+
     def startTest(self, test):
         super().startTest(test)
         self.started = time.monotonic()
@@ -20,7 +69,7 @@ class RecordedResult(unittest.TextTestResult):
         if error is not None:
             row['error_type'] = error[0].__name__
             row['details'] = self._exc_info_to_string(error, test)
-        self.records.append(row)
+        self.records.append(redact(row))
 
     def addSubTest(self, test, subtest, err):
         super().addSubTest(test, subtest, err)
@@ -36,6 +85,7 @@ class RecordedResult(unittest.TextTestResult):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.stream = RedactedStream(self.stream)
         self.records = []
 
     def addSuccess(self, test):
@@ -53,7 +103,7 @@ class RecordedResult(unittest.TextTestResult):
     def addSkip(self, test, reason):
         super().addSkip(test, reason)
         self.record(test, 'skipped')
-        self.records[-1]['reason'] = reason
+        self.records[-1]['reason'] = redact(reason)
 
 
 def save_report(root, environment, endpoint, commit, result, keep=20, execution_id=None, host_id=None):
@@ -87,7 +137,7 @@ def save_report(root, environment, endpoint, commit, result, keep=20, execution_
     # Exclusive creation: existing runs are never overwritten.
     for folder, report in [(details, {**summary, 'tests': result.records}), (summaries, summary)]:
         with (folder / (report_id + '.json')).open('x', encoding='utf-8') as stream:
-            json.dump(report, stream, indent=2)
+            json.dump(redact(report), stream, indent=2)
             stream.write('\n')
     # Retention is scoped to the same environment AND endpoint.
     matching = []

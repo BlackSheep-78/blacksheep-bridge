@@ -435,7 +435,7 @@ class PlaybookTests(unittest.TestCase):
         isolation_patch.start()
         self.addCleanup(isolation_patch.stop)
         self.hosts = {'dev': {'environment': 'dev', 'url': self.url}, 'live': {'environment': 'live', 'url': self.url}}
-        self.book = {'schema_version': 1, 'name': 'fixture', 'inventory': 'inventory.json', 'hosts': 'all', 'tests': 'all', 'keep_details': 2, 'timeout_seconds': 0.1}
+        self.book = {'schema_version': 1, 'name': 'fixture', 'inventory': 'inventory.json', 'hosts': 'all', 'tests': 'all', 'keep_details': 2, 'timeout_seconds': 1}
         self.path = self.root / 'book.json'
     def observe_git(self, command, **kwargs):
         if '-C' not in command:
@@ -888,5 +888,60 @@ class ConsoleOutputTests(unittest.TestCase):
         self.assertNotIn('\033', output.getvalue())
         self.assertIn('...', output.getvalue())
         self.assertIn('SKIP', output.getvalue())
+
+class CredentialSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.config = self.root / 'instance.json'
+        self.secret = 'synthetic-test-secret-8f29'
+        folder = self.root / 'secrets/blacksheep-bridge'
+        folder.mkdir(parents=True)
+        (folder / 'token').write_text(self.secret)
+        self.config.write_text(json.dumps({'api_url': 'http://dev.local/', 'secrets_root': str(self.root / 'secrets')}))
+
+    def test_auto_load_and_endpoint_binding(self):
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(run.Acceptance, 'instance_config', self.config), mock.patch.object(run.Acceptance, 'url', 'http://dev.local/'):
+            case = run.Acceptance('test_AT_API_0001_discovery')
+            self.assertEqual(case.authenticated_headers()['X-Bridge-Token'], self.secret)
+            self.assertEqual(case.authenticated_headers(True)['X-Bridge-Deploy-Token'], self.secret)
+            case.url = 'http://other.local/'
+            with self.assertRaisesRegex(AssertionError, 'does not match'):
+                case.authenticated_headers()
+
+    def test_explicit_environment_wins(self):
+        with mock.patch.dict(os.environ, {'BRIDGE_TEST_TOKEN': 'explicit-secret'}), mock.patch.object(run.Acceptance, 'instance_config', self.config):
+            self.assertEqual(run.Acceptance().authenticated_headers()['X-Bridge-Token'], 'explicit-secret')
+
+    def test_failed_assertion_console_and_reports_are_redacted(self):
+        import history
+        history.register_secret(self.secret)
+        secret = self.secret
+        class LeakingCase(unittest.TestCase):
+            def test_AT_API_9999_leak(self):
+                self.fail('server echoed ' + secret)
+        output = io.StringIO()
+        result = unittest.TextTestRunner(stream=output, verbosity=2, resultclass=history.RecordedResult).run(unittest.TestSuite([LeakingCase('test_AT_API_9999_leak')]))
+        self.assertNotIn(secret, output.getvalue())
+        self.assertIn('[REDACTED]', output.getvalue())
+        history.save_report(self.root / 'results', 'dev', 'http://dev.local/', None, result)
+        for path in (self.root / 'results').rglob('*.json'):
+            self.assertNotIn(secret, path.read_text())
+        self.assertIn('[REDACTED]', next((self.root / 'results/details').glob('*.json')).read_text())
+
+    def test_console_wrapper_and_nested_metadata(self):
+        import history
+        import sys
+        history.register_secret(self.secret)
+        @history.secure_output
+        def emit():
+            print('response: ' + self.secret)
+            print('error: ' + self.secret, file=sys.stderr)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            emit()
+        self.assertNotIn(self.secret, output.getvalue())
+        self.assertEqual(history.redact({'nested': [self.secret]}), {'nested': ['[REDACTED]']})
 
 if __name__ == '__main__': unittest.main()

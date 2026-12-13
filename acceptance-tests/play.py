@@ -12,7 +12,7 @@ import unittest
 import urllib.parse
 import uuid
 from run import Acceptance
-from history import RecordedResult, save_report
+from history import RecordedResult, save_report, secure_output, redact
 
 DEFAULT_RESULTS = Path.home() / '.local' / 'state' / 'blacksheep-bridge' / 'acceptance-results'
 
@@ -177,6 +177,7 @@ class ConsoleTable:
             print('  ' + ' '.join(str(details).split()), file=self.stream, flush=True)
 
 
+@secure_output
 def execute(path, root, include_live=False, group=None, dry_run=False, color='auto'):
     book, targets, excluded, names, timeout, keep = plan(path, include_live, group)
     execution_id = uuid.uuid4().hex
@@ -233,7 +234,7 @@ def execute(path, root, include_live=False, group=None, dry_run=False, color='au
     folder.mkdir(parents=True, exist_ok=True)
     report = folder / (datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ') + '-' + uuid.uuid4().hex + '.json')
     with report.open('x', encoding='utf-8') as stream:
-        json.dump(summary, stream, indent=2)
+        json.dump(redact(summary), stream, indent=2)
         stream.write('\n')
     totals = {outcome: sum(row['counts'][outcome] for row in rows) for outcome in ('passed', 'failed', 'error', 'skipped')}
     print('Total: {passed} OK, {failed} failed, {error} errors, {skipped} skipped'.format(**totals))
@@ -241,6 +242,7 @@ def execute(path, root, include_live=False, group=None, dry_run=False, color='au
     return 0 if summary['successful'] else 1
 
 
+@secure_output
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--playbook', type=Path, default=Path(__file__).with_name('all-tests.json'))

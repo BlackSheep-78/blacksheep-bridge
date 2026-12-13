@@ -81,6 +81,24 @@
       {
         "group": "mixed"
       }
+    ],
+    "dev-auth-worker": [
+      {
+        "hosts": [
+          "dev"
+        ],
+        "tests": [
+          "AT-API-0019",
+          "AT-API-0020",
+          "AT-API-0021",
+          "AT-API-0022",
+          "AT-API-0023",
+          "AT-API-0024",
+          "AT-API-0025",
+          "AT-API-0040",
+          "AT-API-0048"
+        ]
+      }
     ]
   }
 }

@@ -185,3 +185,25 @@ combined report path follow the results.
 `--dry-run` prints the same columns with NOT RUN and makes no requests or reports.
 `--color auto` is the default, with plain output when redirected or NO_COLOR is set.
 Use `--color always` to force ANSI colors or `--color never` to disable them.
+
+
+### Server token loading and redaction
+
+Both runners prefer the explicitly selected token environment variable. For the default
+`BRIDGE_TEST_TOKEN`, when absent, authenticated cases can read this checkout's
+`var/config/instance.json`. The configured `api_url` must match the test endpoint
+(ignoring a trailing slash). The token is read from
+`<secrets_root>/blacksheep-bridge/token`, matching the installer; the file must be
+absolute, readable and not a symlink. No token is copied into inventory or Git.
+
+Loaded tokens and BRIDGE_*TOKEN* environment values are replaced with `[REDACTED]`
+in runner console output, formatted test tracebacks and saved JSON reports, including
+raw, URL-escaped and JSON-escaped token strings. Authentication headers still use
+the original value. This does not sanitize independent server logs, unrelated tools,
+or arbitrary transformations of secrets. Never enable shell tracing around credentials.
+
+On the dev Linux server, `python3 acceptance-tests/play.py --group dev-auth-worker`
+retries AT-API-0019 through 0025 and the Linux-dependent component cases 0040 and
+0048. It excludes the 18 already-passing cases and fixture-dependent cases.
+Other filesystem, Git, job and workflow cases still require disposable fixtures;
+automatic token loading does not create those fixtures or claim those cases pass.
