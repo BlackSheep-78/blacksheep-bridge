@@ -209,3 +209,5 @@ Other filesystem, Git, job and workflow cases still require disposable fixtures;
 automatic token loading does not create those fixtures or claim those cases pass.
 
 Local verification fixtures support Python 3.8: prefix removal uses a compatible helper rather than Python 3.9-only str.removeprefix.
+
+AT-API-0040 initializes disposable repositories using `git init` followed by `git symbolic-ref HEAD refs/heads/main`, supporting Git versions without `git init -b`.

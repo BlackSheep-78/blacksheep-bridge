@@ -803,7 +803,8 @@ class Acceptance(unittest.TestCase):
                 config = {'repository': str(repo), 'environment': 'dev', 'permissions': ['commit', 'status'],
                           'origin': str(Path(temporary) / 'origin.git'), 'branch': 'main'}
                 manager = FixtureManager(config, Path(temporary) / 'state')
-                manager.git_at(repo, 'init', '-b', 'main')
+                manager.git_at(repo, 'init')
+                manager.git_at(repo, 'symbolic-ref', 'HEAD', 'refs/heads/main')
                 manager.git_at(repo, 'remote', 'add', 'origin', config['origin'])
                 manager.git_at(repo, 'config', 'user.name', 'Acceptance Fixture')
                 manager.git_at(repo, 'config', 'user.email', 'acceptance@example.invalid')
