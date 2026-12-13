@@ -1,0 +1,3 @@
+Bridge API smoke test
+Created through the dev Bridge API on 2026-12-13.
+Purpose: verify API file creation, scoped commit, and GitHub push.
