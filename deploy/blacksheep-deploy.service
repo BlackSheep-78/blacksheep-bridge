@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 [Service]
 Type=simple
+EnvironmentFile=/etc/blacksheep-bridge/paths.env
 User=root
 Group=www-data
 WorkingDirectory=/srv/apps/blacksheep-bridge

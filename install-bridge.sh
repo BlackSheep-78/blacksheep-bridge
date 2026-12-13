@@ -4,18 +4,22 @@ set -Eeuo pipefail
 printf '%s\n' 'BRIDGE_TRACE {"file":"install-bridge.sh","step":"installer_started","ok":true}'
 [[ $EUID -eq 0 ]] || { echo 'Run on the server as root.'; exit 1; }
 SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-[[ "$SOURCE" == /srv/apps/blacksheep-bridge ]] || { echo 'Use migrate-layout.sh first; expected /srv/apps/blacksheep-bridge.'; exit 1; }
+[[ "$SOURCE" == /srv/apps/blacksheep-bridge ]] || { echo 'Expected live checkout /srv/apps/blacksheep-bridge.'; exit 1; }
 for f in public/bridge.php templates/response.php services/diagnostic_service.py deploy/blacksheep-bridge.service; do
   [[ -f "$SOURCE/$f" && ! -L "$SOURCE/$f" ]] || { echo "Missing or unexpected file: $f"; exit 1; }
 done
-[[ ! -L "$SOURCE/var" && ! -L /srv/apps/secrets && ! -L /srv/apps/secrets/blacksheep-bridge ]]
+[[ ! -L "$SOURCE/var" ]]
+[[ ! -f /etc/blacksheep-bridge/paths.env ]] || source /etc/blacksheep-bridge/paths.env
+SECRETS_ROOT=${BLACKSHEEP_SECRETS_ROOT:-/srv/secrets}
+[[ "$SECRETS_ROOT" =~ ^/[a-zA-Z0-9_/-]+$ && ! -L "$SECRETS_ROOT" && ! -L "$SECRETS_ROOT/blacksheep-bridge" ]]
+export BLACKSHEEP_SECRETS_ROOT="$SECRETS_ROOT"
 php -l "$SOURCE/public/bridge.php"
 php -l "$SOURCE/templates/response.php"
 python3 - "$SOURCE/services/diagnostic_service.py" <<'PY'
 import ast,sys
 ast.parse(open(sys.argv[1]).read())
 PY
-TOKEN=/srv/apps/secrets/blacksheep-bridge/token
+TOKEN="$SECRETS_ROOT/blacksheep-bridge/token"
 [[ -s "$TOKEN" && ! -L "$TOKEN" ]] || { echo 'Existing shared token must be migrated first.'; exit 1; }
 if ! id blacksheep-bridge >/dev/null 2>&1; then
  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin --gid www-data blacksheep-bridge
@@ -23,8 +27,8 @@ fi
 install -d -o root -g root -m 0755 "$SOURCE/var" "$SOURCE/var/run" "$SOURCE/var/backups"
 install -d -o blacksheep-bridge -g www-data -m 0750 "$SOURCE/var/run/diagnostic"
 chmod 0755 /srv/apps "$SOURCE" "$SOURCE/public" "$SOURCE/templates" "$SOURCE/services"
-chown root:www-data /srv/apps/secrets/blacksheep-bridge "$TOKEN"
-chmod 0750 /srv/apps/secrets/blacksheep-bridge
+chown root:www-data "$SECRETS_ROOT/blacksheep-bridge" "$TOKEN"
+chmod 0750 "$SECRETS_ROOT/blacksheep-bridge"
 chmod 0640 "$TOKEN"
 CONF=/etc/apache2/conf-available/blacksheep-bridge.conf
 UNIT=/etc/systemd/system/blacksheep-bridge.service
@@ -48,10 +52,11 @@ rollback() {
 }
 trap rollback ERR
 install -o root -g root -m 0644 "$SOURCE/deploy/blacksheep-bridge.service" "$UNIT"
-cat > "$CONF" <<'APACHE'
+cat > "$CONF" <<APACHE
 # Managed by blacksheep-bridge/install-bridge.sh. Only the API entry point is public.
 AliasMatch "^/openai/bridge$" "/srv/apps/blacksheep-bridge/public/bridge.php"
 <Directory "/srv/apps/blacksheep-bridge/public">
+    SetEnv BLACKSHEEP_SECRETS_ROOT "$SECRETS_ROOT"
     Require all granted
     Options -Indexes
     AllowOverride None
@@ -72,10 +77,10 @@ a2enconf blacksheep-bridge >/dev/null
 apache2ctl -t
 systemctl reload apache2
 python3 - <<'PY'
-import json,urllib.request,urllib.error
+import json,urllib.request,urllib.error,os
 from pathlib import Path
 base='http://127.0.0.1/openai/bridge'
-token=Path('/srv/apps/secrets/blacksheep-bridge/token').read_text().strip()
+token=(Path(os.environ['BLACKSHEEP_SECRETS_ROOT'])/'blacksheep-bridge/token').read_text().strip()
 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def call(suffix='',data=None,key=None):
  h={'Host':'blacksheep-node-c04fe.com'}
@@ -87,7 +92,7 @@ def call(suffix='',data=None,key=None):
  except urllib.error.HTTPError as e:return e.code,e.headers.get_content_type(),e.read().decode()
 status,kind,text=call();d=json.loads(text)
 assert status==200 and kind=='application/json' and d['api']=='Blacksheep Bridge',d
-assert d['requests'][2]['actions']==['pull','install','status','projects'],d
+assert d['requests'][2]['actions']==['pull','test','install','status','projects'],d
 assert token not in text,'Discovery exposed credential'
 status,kind,text=call('?view=html')
 assert status==200 and kind=='text/html' and '<h1>Bridge diagnostics</h1>' in text

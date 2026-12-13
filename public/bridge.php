@@ -3,6 +3,8 @@
 header('Cache-Control: no-store');
 $bridgeView = isset($_GET['view']) ? $_GET['view'] : 'json';
 unset($_GET['view']);
+$bridgeRoot = dirname(__DIR__);
+$secretsRoot = rtrim(getenv('BLACKSHEEP_SECRETS_ROOT') ?: '/srv/secrets', '/');
 $trace = array(array('file' => 'public/bridge.php', 'step' => 'php_reached', 'ok' => true));
 function bridge_respond($response) {
     global $bridgeView, $trace;
@@ -26,12 +28,12 @@ if (!is_string($bridgeView) || !in_array($bridgeView, array('json', 'html'), tru
 // The same operation lists drive discovery and request validation.
 const ALLOW_HTTP_DEPLOYMENT = true; // Temporary prototype setting; disable after HTTPS setup.
 $bridgeTests = array('php', 'socket', 'chain', 'ping', 'status', 'echo');
-$bridgeActions = array('pull', 'install', 'status', 'projects');
+$bridgeActions = array('pull', 'test', 'install', 'status', 'projects');
 $bridgeCommands = array('pwd', 'whoami', 'uname -s', 'python3 --version');
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
     header('Content-Type: application/json; charset=utf-8');
     bridge_respond(array(
-        'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.3',
+        'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.4',
         'trace_scope' => 'Observed request steps only; job.trace records asynchronous execution. This is not a dry run or a complete dependency inventory.',
         'description' => 'Discover supported requests here. Supply credentials only in the documented headers.',
         'links' => array('self' => '/openai/bridge', 'html' => '/openai/bridge?view=html'),
@@ -51,22 +53,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
                 'example' => array('operation' => 'command', 'command' => 'whoami')),
             array('method' => 'POST', 'content_type' => 'application/json', 'header' => 'X-Bridge-Deploy-Token',
                 'actions' => $bridgeActions,
+                'environments' => array('pull' => 'dev', 'test' => 'dev', 'install' => 'live'),
+                'environment_required' => true,
                 'project_selection' => array('parameter' => 'project', 'default' => 'blacksheep-bridge',
                     'discovery' => array('action' => 'projects'),
                     'description' => 'Authenticate and request projects for current registered names, branches and supported actions. Secrets is not a project.'),
                 'parameters' => array('projects' => array('action' => 'projects'),
-                    'pull' => array('action' => 'pull', 'project' => 'Registered name returned by projects'),
-                    'install' => array('action' => 'install', 'project' => 'blacksheep-bridge only', 'commit' => 'Required: full 40-character commit hash from successful pull'),
+                    'pull' => array('action' => 'pull', 'environment' => 'dev', 'project' => 'Registered name returned by projects'),
+                    'test' => array('action' => 'test', 'environment' => 'dev', 'commit' => 'Full commit hash from dev pull'),
+                    'install' => array('action' => 'install', 'environment' => 'live', 'project' => 'blacksheep-bridge only', 'commit' => 'Required: full 40-character commit hash from successful pull'),
                     'status' => array('action' => 'status', 'project' => 'Same project used to submit the job', 'job_id' => 'Required: 32-character job ID from pull/install')),
-                'workflow' => array('Submit pull; receive job_id', 'Poll status until succeeded',
-                    'Submit install with returned commit; receive job_id', 'Poll status until succeeded and health_check is passed'),
+                'workflow' => array('Submit dev pull; poll until succeeded', 'Submit dev test for that commit; poll until succeeded',
+                    'Submit live install with the tested commit; receive job_id', 'Poll status until succeeded and health_check is passed'),
                 'job_states' => array('queued', 'running', 'succeeded', 'failed', 'interrupted'))
         ),
         'errors' => array('400' => 'Invalid request', '401' => 'Missing or invalid token',
             '403' => 'HTTPS required when HTTP deployment disabled', '405' => 'Unsupported method',
             '413' => 'Request too large', '422' => 'Deployment worker rejected request',
             '502' => 'Invalid backend response', '503' => 'Backend or token configuration unavailable'),
-        'next' => 'Choose a documented request. For deployment, submit pull then poll its job status before installing.'
+        'next' => 'Pull dev, test the exact commit, then install live. Poll each job. Worker updates require manual SSH bootstrap.'
     ));
     exit;
 }
@@ -88,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     if (!ALLOW_HTTP_DEPLOYMENT && (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off')) {
         fail_bridge(403, 'Deployment requests require HTTPS');
     }
-    $expectedDeploy = @file_get_contents('/srv/apps/secrets/blacksheep-bridge/token');
+    $expectedDeploy = @file_get_contents($secretsRoot . '/blacksheep-bridge/token');
     $providedDeploy = $_SERVER['HTTP_X_BRIDGE_DEPLOY_TOKEN'];
     if ($expectedDeploy === false || trim($expectedDeploy) === '' || !hash_equals(trim($expectedDeploy), $providedDeploy)) {
         fail_bridge(401, 'Invalid deployment token');
@@ -98,7 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     if ($rawDeploy === false || strlen($rawDeploy) > 4096) fail_bridge(413, 'Request too large');
     $deploy = json_decode($rawDeploy, true);
     if (!is_array($deploy) || !isset($deploy['action']) || !in_array($deploy['action'], $bridgeActions, true)) {
-        fail_bridge(400, 'Use projects, pull, install or status');
+        fail_bridge(400, 'Use projects, pull, test, install or status');
     }
     $worker = @stream_socket_client('unix:///srv/apps/blacksheep-bridge/var/run/deploy/deploy.sock', $errno, $errstr, 3);
     if (!$worker) fail_bridge(503, 'Deployment manager unavailable');
@@ -136,7 +141,7 @@ if ($diagnostic) {
     }
     $data = array('message' => isset($_GET['message']) ? $_GET['message'] : 'Bridge health check');
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $expected = @file_get_contents('/srv/apps/secrets/blacksheep-bridge/token');
+    $expected = @file_get_contents($secretsRoot . '/blacksheep-bridge/token');
     if ($expected === false || trim($expected) === '') {
         fail_bridge(503, 'Bridge token is not configured');
     }
@@ -175,7 +180,7 @@ $encoded = json_encode($payload);
 if ($encoded === false) fail_bridge(400, 'Invalid text encoding');
 $request = $encoded . "\n";
 trace_bridge('message_validated');
-$socket = @stream_socket_client('unix:///srv/apps/blacksheep-bridge/var/run/diagnostic/bridge.sock', $errno, $errstr, 3);
+$socket = @stream_socket_client('unix://' . $bridgeRoot . '/var/run/diagnostic/bridge.sock', $errno, $errstr, 3);
 if (!$socket) {
     fail_bridge(503, 'Echo service unavailable');
 }

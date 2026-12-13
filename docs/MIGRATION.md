@@ -1,78 +1,38 @@
-# Direct-checkout migration
+# Development, live and shared secrets
 
-This update supersedes earlier JSON-discovery and template attachments. Core remains planned and is not required for the bridge to run. The project manifest records the future Core link without trying to load a nonexistent Core.
+Source update: 13 December 2026. Saving these files does not perform server migration.
 
-## Revised folder design — 12 December 2026
+## Layout
 
-This design supersedes the single-checkout workflow below. Implementation is pending: the emailed installers and deployment worker still pull directly into /srv/apps. Do not treat those scripts as implementing this separation.
+- /srv/apps/<project>: live checkout and its existing runtime data.
+- /srv/dev/<project>: independent development checkout of the same upstream and branch.
+- /srv/secrets/<application>: one physical secrets directory, outside Git.
+- /etc/blacksheep-bridge/paths.env: shared BLACKSHEEP_SECRETS_ROOT setting.
 
-| Purpose | Root | Project copies |
-| --- | --- | --- |
-| Live applications | /srv/apps | blacksheep-bridge, blacksheep-systems, speakify |
-| Development and testing | /srv/dev | blacksheep-bridge, blacksheep-systems, speakify |
+setup-environments.sh creates missing development clones from the local live repositories, without needing network access or changing existing development work. It moves the existing secrets directory without changing credential values. /srv/apps/secrets remains only a compatibility symlink to the central directory, not a second copy. Existing live runtime data remains in place. If both physical secrets directories already exist, the script stops without merging them.
 
-Each project has two independent Git checkouts of the same upstream repository, with the same project directory name under each root. Existing live application paths stay under /srv/apps. Development edits and tests run under /srv/dev.
+## Initial activation
 
-Development web endpoints must point only to the development project's public directory, with separate access, service instances, configuration, databases and writable runtime data. Never point development at live databases or reuse production write credentials. Keep credentials outside Git. Existing live secrets remain at their currently configured location until an explicit migration changes it.
+After committing and pushing this update, the OLD worker can pull it into the current live checkout once. Do not invoke the OLD install action for this transition. In server SSH, from /srv/apps/blacksheep-bridge, run:
 
-Deployment must promote the exact tested commit to the corresponding live project; pulling live source is a deployment action, not a development action. Record the previous live commit and preserve runtime data. Verify health after deployment and define rollback before enabling this workflow.
+    sudo bash setup-environments.sh
 
-Required implementation changes: register development and live paths separately; make environment selection explicit in worker jobs/status; prevent routine development pulls from targeting live paths; update bootstrap, installers, service/web configuration and tests. Bridge self-updates require special handling because its worker manages deployment. The older execution steps below remain historical and must be revised before use with this design.
+This prepares all three checkout pairs, central secrets, the schema-2 registry and the new worker. It runs the Bridge installer and checks real worker request/response readiness, avoiding the earlier stale-socket timing issue. The operation has not been run on the live server during development. Configuration backups go under var/backups/environments.*. The script can be rerun and stops on conflicting existing paths or dirty repositories. Existing dev clones are preserved rather than reset. It does not erase backups or old project data.
 
-## Laptop: stage the new layout before replacing moved files
+## API after migration
 
-Run in the existing repository (Git Bash on Windows). Stop on any error.
+All deployment requests use the existing endpoint and header. projects/status remain read-only. Requests selecting a changing operation must specify its environment:
 
-```sh
-mkdir -p public templates services deploy docs
-git mv bridge.php public/bridge.php
-git mv diagnostic_service.py services/diagnostic_service.py
-git mv deploy_manager.py services/deploy_manager.py
-git mv blacksheep-bridge.service deploy/blacksheep-bridge.service
-git mv blacksheep-deploy.service deploy/blacksheep-deploy.service
-```
+    {"action":"pull","project":"blacksheep-bridge","environment":"dev"}
+    {"action":"test","project":"blacksheep-bridge","environment":"dev","commit":"FULL_COMMIT_FROM_PULL"}
+    {"action":"install","project":"blacksheep-bridge","environment":"live","commit":"SAME_TESTED_COMMIT"}
 
-Save the individually emailed attachments into the paths listed in the email. New directories must already exist. In particular response.php goes in templates, and each service unit goes in deploy. The paths in the email are authoritative; email attachment names do not preserve folders.
+Poll status after each job. pull changes only /srv/dev. test runs the Python suite, PHP lint and shell syntax checks in that checkout, then records success for that exact commit. install requires that receipt, checks clean matching repositories, promotes with fast-forward only, runs the live installer and checks health. A failure attempts to restore the previous live commit and reapply its installer; the job reports rollback success or failure. Runtime data is preserved. Promotion is not atomic; there can be a short interval during source update/restart.
 
-```sh
-python3 -m unittest -q test_deploy.py
-bash -n install-bridge.sh install-deploy.sh migrate-layout.sh
-git add public/bridge.php templates/response.php services/diagnostic_service.py services/deploy_manager.py deploy/blacksheep-bridge.service deploy/blacksheep-deploy.service install-bridge.sh install-deploy.sh migrate-layout.sh blacksheep.json .gitignore test_deploy.py docs/MIGRATION.md
-git commit -m "Run bridge directly from consolidated apps layout"
-git push
-```
+Only Bridge has an installer/test pipeline. Blacksheep Systems and Speakify have independent dev/live copies and support dev pulls/status; their own application deployment and runtime credential-loading code are not changed by this Bridge update. Their GitHub SSH authentication failures still need correction. All applications can use the common BLACKSHEEP_SECRETS_ROOT setting, but each application must consume it. This update changes the Bridge consumers and supplies the central location.
 
-Use python instead of python3 if that is the Python command installed on Windows. Do not ignore test failures. Do not repeat git mv commands if the old paths have already been renamed. Do not stage credentials or runtime files. There are no interactive diff commands in these steps.
+No development web endpoint, service instance or database is provisioned. Dev is an independent source-and-test checkout; no production writes are made by the test suite. Tests run trusted repository code under the worker's existing root account; this is not an OS sandbox.
 
-## Server: one manual SSH migration
+Changes to the deployment worker, worker unit or bootstrap itself are refused by routine live install and require manual SSH promotion/bootstrap. Historical jobs may have no environment field. The initial migration is a manual operation because it replaces its own worker. Do not run setup-environments.sh through that worker.
 
-Use the existing server SSH session, not a local Windows terminal. Do not invoke this migration through the deployment API: it stops and relocates its own worker.
-
-```sh
-cd /root/projects/blacksheep-bridge
-git pull --ff-only
-sudo bash migrate-layout.sh
-```
-
-The script requires a clean checkout and an absent destination. It validates PHP and Python before stopping services, preserves the existing token, backs up system configuration, moves the checkout, repoints Apache and systemd, updates worker configuration and checks the API. On an error during the switch it attempts to restore previous paths and service configurations. Historical deployment records are retained. The final retirement step archives recognized old copies and legacy state; it does not delete the archive. Do not erase the archive until post-migration tests have passed.
-
-After MIGRATION COMPLETE:
-
-```sh
-cd /srv/apps/blacksheep-bridge
-```
-
-Tell the assistant migration completed. It should verify discovery JSON, HTML templates, diagnostics, remote pull and remote install using the token from Blacksheep_Bridge_Reference.txt. Token value and public /openai/bridge URL remain unchanged.
-
-## Live layout
-
-- public/bridge.php: API/controller, JSON by default; view=html selects the external presentation template for the same response.
-- templates/response.php: human interface, no application decision logic.
-- services/: Python sources used directly by systemd.
-- deploy/: versioned unit definitions; systemd still needs its installed configuration entries.
-- var/: Git-ignored runtime data, deployment configuration/jobs, sockets and protected backups. Preserve during updates.
-- /srv/apps/secrets/blacksheep-bridge/token: existing single shared credential, outside Git.
-
-Routine updates are remote pull and install. The install configures paths/restarts diagnostics/checks health; it does not copy application source. Changes to the deployment worker itself still require install-deploy.sh via SSH. Core-based platform orchestration is a later task. Temporary HTTP deployment remains explicitly enabled. Pulling live source is not atomic; the one-time move causes a brief interruption.
-
-Local validation covers shell syntax and deployment-worker tests. Server preflight performs PHP syntax validation; real systemd/Apache migration requires the target server and has not been run before delivery.
+Validation: 24 local tests passed, including dev/live separation, exact promotion, missing test receipts, dirty working trees, worker update refusal, installer/health rollback, runtime preservation and traces. PHP parser syntax and shell/embedded Python syntax checks passed. Real PHP lint, Apache, systemd and server migration are performed on the server during initial activation.
