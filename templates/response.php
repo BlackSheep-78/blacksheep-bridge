@@ -7,7 +7,7 @@ $responseJson = json_encode($response, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHE
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blacksheep Bridge</title>
 <style>body{font:18px system-ui;max-width:760px;margin:40px auto;padding:0 20px;background:#10202c;color:#eef6fa}a{color:#65dfce}li{margin:20px 0}small{color:#b9c9d3}</style></head>
-<body><h1>Bridge diagnostics</h1><p><a href="/openai/bridge">API discovery (JSON)</a></p><p>Choose a read-only test. Each response lists the completed steps; an error identifies where the test stopped.</p>
+<body><h1>Bridge diagnostics</h1><p><a href="<?= htmlspecialchars($bridgeUrl, ENT_QUOTES, 'UTF-8') ?>">API discovery (JSON)</a></p><p>Choose a read-only test. Each response lists the completed steps; an error identifies where the test stopped.</p>
 <ul><li><a href="?test=php">Test PHP only</a><br><small>Confirms this PHP page executes. Does not contact Python.</small></li>
 <li><a href="?test=socket">Test Python socket connectivity</a><br><small>Checks whether PHP can connect to the service socket. Does not verify Python's response.</small></li>
 <li><a href="?test=chain">Test the full chain</a><br><small>PHP → socket → Python → response → verified echo.</small></li>

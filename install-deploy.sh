@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Manual worker bootstrap, after setup-environments.sh. Never call through this worker.
+# Manual bootstrap from the development checkout. Never call through this worker.
 set -Eeuo pipefail
 [[ $EUID -eq 0 ]] || { echo 'Run as root.'; exit 1; }
 SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-[[ "$SOURCE" == /srv/apps/blacksheep-bridge ]]
-[[ -f /etc/blacksheep-bridge/paths.env ]] || { echo 'Run setup-environments.sh first.'; exit 1; }
+[[ "$SOURCE" == /srv/dev/blacksheep-bridge ]] || { echo "Run from /srv/dev/blacksheep-bridge."; exit 1; }
+[[ -f /etc/blacksheep-bridge/paths.env ]] || { echo 'Missing shared paths configuration.'; exit 1; }
 source /etc/blacksheep-bridge/paths.env
 export BLACKSHEEP_SECRETS_ROOT
 python3 - "$SOURCE" <<'PY'
@@ -52,7 +52,7 @@ for attempt in range(50):
    sock.settimeout(2);sock.connect(str(path));sock.sendall(b'{"action":"projects"}\n')
    reply=json.loads(sock.makefile('rb').readline())
   if reply.get('ok') is True and any(p['project']=='blacksheep-bridge' for p in reply['projects']):
-   print('PASS: new dev/live worker responds');break
+   print('PASS: development worker responds');break
  except (OSError,ValueError,KeyError):pass
  time.sleep(.2)
 else:raise SystemExit('Worker not ready; inspect journalctl -u blacksheep-deploy.service')

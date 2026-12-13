@@ -8,7 +8,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-SOCKET = Path(os.environ.get("BRIDGE_SOCKET", "/srv/apps/blacksheep-bridge/var/run/diagnostic/bridge.sock"))
+SOCKET = Path(os.environ.get("BRIDGE_SOCKET", str(Path(__file__).resolve().parents[1] / "var/run/diagnostic/bridge.sock")))
 LIMIT = 8192
 COMMANDS = {
     "pwd": ["/usr/bin/pwd"],

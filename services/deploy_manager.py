@@ -92,7 +92,7 @@ class Manager:
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
         commands = [
             ['/usr/bin/python3', '-m', 'unittest', '-q', 'test_deploy.py'],
-            ['/usr/bin/php', '-l', 'public/bridge.php'],
+            ['/usr/bin/php', '-l', 'public/index.php'],
             ['/usr/bin/php', '-l', 'templates/response.php'],
             *([
                 '/bin/bash', '-n', script
@@ -314,8 +314,8 @@ class Handler(socketserver.StreamRequestHandler):
 
 if __name__ == '__main__':
     os.umask(0o007)
-    config = json.loads(Path('/srv/apps/blacksheep-bridge/var/config/deploy.json').read_text())
-    sock = Path('/srv/apps/blacksheep-bridge/var/run/deploy/deploy.sock')
+    config = json.loads(Path('/srv/dev/blacksheep-bridge/var/config/deploy.json').read_text())
+    sock = Path('/srv/dev/blacksheep-bridge/var/run/deploy/deploy.sock')
     if sock.exists():
         import stat
         if not stat.S_ISSOCK(sock.lstat().st_mode):
@@ -323,7 +323,7 @@ if __name__ == '__main__':
         sock.unlink()
     if config.get('schema_version') != 2:
         raise RuntimeError('Environment migration and bootstrap are required before starting this worker')
-    manager = Registry(config, '/srv/apps/blacksheep-bridge/var/jobs')
+    manager = Registry(config, '/srv/dev/blacksheep-bridge/var/jobs')
     with socketserver.ThreadingUnixStreamServer(str(sock), Handler) as server:
         os.chmod(sock, 0o660)
         server.manager = manager

@@ -1,40 +1,23 @@
-> Migration completed and verified on 13 December 2026. The one-time setup-environments.sh script is retired. The initial activation instructions below are historical. The routine test pipeline now checks only install-bridge.sh and install-deploy.sh.
+# Dev worker and endpoint — 13 December 2026
 
-# Development, live and shared secrets
+The deployment worker now executes services/deploy_manager.py from /srv/dev/blacksheep-bridge. Its registry, socket and job records also live under that checkout's ignored var/ directory. Existing live job records are retained on disk but are not loaded by the new worker.
 
-Source update: 13 December 2026. Saving these files does not perform server migration.
+The dev API is http://dev.bridge.blacksheep-node-c04fe.com/; the live diagnostic API remains /openai/bridge. Both use public/index.php. Dev uses its own blacksheep-bridge-dev diagnostic service, socket and Apache configuration. Deployment requests are accepted by the dev entry point only. Credentials remain in /srv/secrets. Explicit environment=live still means promotion of a successfully tested commit; running the worker in dev does not remove that existing capability.
 
-## Layout
+After pushing from the synced laptop checkout, bootstrap once over SSH:
 
-- /srv/apps/<project>: live checkout and its existing runtime data.
-- /srv/dev/<project>: independent development checkout of the same upstream and branch.
-- /srv/secrets/<application>: one physical secrets directory, outside Git.
-- /etc/blacksheep-bridge/paths.env: shared BLACKSHEEP_SECRETS_ROOT setting.
+```sh
+cd /srv/dev/blacksheep-bridge
+ git pull --ff-only
+sudo bash install-deploy.sh
+```
 
-setup-environments.sh creates missing development clones from the local live repositories, without needing network access or changing existing development work. It moves the existing secrets directory without changing credential values. /srv/apps/secrets remains only a compatibility symlink to the central directory, not a second copy. Existing live runtime data remains in place. If both physical secrets directories already exist, the script stops without merging them.
+This installs the dev diagnostic endpoint and replaces the deployment worker unit with the dev executable. It does not promote source into /srv/apps or restart the live diagnostic service. The existing live endpoint continues running its currently installed code until a separate live promotion. Never invoke this bootstrap through the worker itself.
 
-## Initial activation
+Use http://dev.bridge.blacksheep-node-c04fe.com/ for authenticated projects, pull, test, install and status requests. Pull and test require environment=dev; install requires environment=live and a receipt for the exact commit. Poll each job. Old live code may still advertise the old deployment URL until updated.
 
-After committing and pushing this update, the OLD worker can pull it into the current live checkout once. Do not invoke the OLD install action for this transition. In server SSH, from /srv/apps/blacksheep-bridge, run:
+The one-time setup-environments.sh script remains retired. Do not rerun it.
 
-    sudo bash setup-environments.sh
+Validation: 25 Python tests passed; shell syntax, embedded Python syntax and Python compilation passed locally. PHP runtime, Apache, systemd and the server were not available locally. PHP lint and endpoint checks run during the server bootstrap before it reports success.
 
-This prepares all three checkout pairs, central secrets, the schema-2 registry and the new worker. It runs the Bridge installer and checks real worker request/response readiness, avoiding the earlier stale-socket timing issue. The operation has not been run on the live server during development. Configuration backups go under var/backups/environments.*. The script can be rerun and stops on conflicting existing paths or dirty repositories. Existing dev clones are preserved rather than reset. It does not erase backups or old project data.
-
-## API after migration
-
-All deployment requests use the existing endpoint and header. projects/status remain read-only. Requests selecting a changing operation must specify its environment:
-
-    {"action":"pull","project":"blacksheep-bridge","environment":"dev"}
-    {"action":"test","project":"blacksheep-bridge","environment":"dev","commit":"FULL_COMMIT_FROM_PULL"}
-    {"action":"install","project":"blacksheep-bridge","environment":"live","commit":"SAME_TESTED_COMMIT"}
-
-Poll status after each job. pull changes only /srv/dev. test runs the Python suite, PHP lint and shell syntax checks in that checkout, then records success for that exact commit. install requires that receipt, checks clean matching repositories, promotes with fast-forward only, runs the live installer and checks health. A failure attempts to restore the previous live commit and reapply its installer; the job reports rollback success or failure. Runtime data is preserved. Promotion is not atomic; there can be a short interval during source update/restart.
-
-Only Bridge has an installer/test pipeline. Blacksheep Systems and Speakify have independent dev/live copies and support dev pulls/status; their own application deployment and runtime credential-loading code are not changed by this Bridge update. Their GitHub SSH authentication failures still need correction. All applications can use the common BLACKSHEEP_SECRETS_ROOT setting, but each application must consume it. This update changes the Bridge consumers and supplies the central location.
-
-No development web endpoint, service instance or database is provisioned. Dev is an independent source-and-test checkout; no production writes are made by the test suite. Tests run trusted repository code under the worker's existing root account; this is not an OS sandbox.
-
-Changes to the deployment worker, worker unit or bootstrap itself are refused by routine live install and require manual SSH promotion/bootstrap. Historical jobs may have no environment field. The initial migration is a manual operation because it replaces its own worker. Do not run setup-environments.sh through that worker.
-
-Validation: 24 local tests passed, including dev/live separation, exact promotion, missing test receipts, dirty working trees, worker update refusal, installer/health rollback, runtime preservation and traces. PHP parser syntax and shell/embedded Python syntax checks passed. Real PHP lint, Apache, systemd and server migration are performed on the server during initial activation.
+The development hostname must resolve to the server through DNS. This change installs an HTTP virtual host only; DNS and HTTPS certificate setup are not performed or verified here. Loopback health checks supply the dev Host header and therefore do not verify public DNS.

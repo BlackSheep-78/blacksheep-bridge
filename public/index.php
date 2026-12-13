@@ -4,10 +4,12 @@ header('Cache-Control: no-store');
 $bridgeView = isset($_GET['view']) ? $_GET['view'] : 'json';
 unset($_GET['view']);
 $bridgeRoot = dirname(__DIR__);
+$bridgeIsDev = $bridgeRoot === '/srv/dev/blacksheep-bridge';
+$bridgeUrl = $bridgeIsDev ? '/' : '/openai/bridge';
 $secretsRoot = rtrim(getenv('BLACKSHEEP_SECRETS_ROOT') ?: '/srv/secrets', '/');
-$trace = array(array('file' => 'public/bridge.php', 'step' => 'php_reached', 'ok' => true));
+$trace = array(array('file' => 'public/index.php', 'step' => 'php_reached', 'ok' => true));
 function bridge_respond($response) {
-    global $bridgeView, $trace;
+    global $bridgeView, $trace, $bridgeUrl;
     $response['trace'] = $trace;
     $responseJson = json_encode($response, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
     if ($bridgeView === 'html') {
@@ -35,15 +37,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
     bridge_respond(array(
         'ok' => true, 'api' => 'Blacksheep Bridge', 'version' => '1.4',
         'trace_scope' => 'Observed request steps only; job.trace records asynchronous execution. This is not a dry run or a complete dependency inventory.',
+        'environment' => $bridgeIsDev ? 'dev' : 'live',
+        'deployment_endpoint' => 'http://dev.bridge.blacksheep-node-c04fe.com/',
         'description' => 'Discover supported requests here. Supply credentials only in the documented headers.',
-        'links' => array('self' => '/openai/bridge', 'html' => '/openai/bridge?view=html'),
+        'links' => array('self' => $bridgeUrl, 'html' => $bridgeUrl . '?view=html'),
         'authentication' => array('type' => 'shared_token', 'diagnostic_header' => 'X-Bridge-Token',
             'deployment_header' => 'X-Bridge-Deploy-Token', 'same_token' => true),
         'transport' => array('https_required_for_deployment' => !ALLOW_HTTP_DEPLOYMENT,
             'http_deployment' => ALLOW_HTTP_DEPLOYMENT ? 'temporarily_enabled' : 'disabled'),
         'diagnostics' => array('method' => 'GET', 'authentication_required' => false,
             'parameter' => 'test', 'allowed_values' => $bridgeTests,
-            'example' => '/openai/bridge?test=chain', 'message' => 'Optional string, at most 1000 bytes for echo/chain/status/ping'),
+            'example' => $bridgeUrl . '?test=chain', 'message' => 'Optional string, at most 1000 bytes for echo/chain/status/ping'),
         'requests' => array(
             array('method' => 'POST', 'content_type' => 'application/json', 'header' => 'X-Bridge-Token',
                 'operation' => 'echo', 'required' => array('message' => 'String, at most 1000 bytes'),
@@ -78,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
 header('Content-Type: application/json; charset=utf-8');
 function trace_bridge($step) {
     global $trace;
-    $trace[] = array('file' => 'public/bridge.php', 'step' => $step, 'ok' => true);
+    $trace[] = array('file' => 'public/index.php', 'step' => $step, 'ok' => true);
 }
 function fail_bridge($status, $message) {
     global $trace;
@@ -90,6 +94,7 @@ function fail_bridge($status, $message) {
 // Temporary development setting requested by the server owner. Set false once HTTPS is configured.
 // HTTP exposes the deployment token in transit; token authentication remains required below.
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLOY_TOKEN'])) {
+    if (!$bridgeIsDev) fail_bridge(403, 'Use http://dev.bridge.blacksheep-node-c04fe.com/ for deployment requests');
     if (!ALLOW_HTTP_DEPLOYMENT && (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off')) {
         fail_bridge(403, 'Deployment requests require HTTPS');
     }
@@ -105,7 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     if (!is_array($deploy) || !isset($deploy['action']) || !in_array($deploy['action'], $bridgeActions, true)) {
         fail_bridge(400, 'Use projects, pull, test, install or status');
     }
-    $worker = @stream_socket_client('unix:///srv/apps/blacksheep-bridge/var/run/deploy/deploy.sock', $errno, $errstr, 3);
+    $worker = @stream_socket_client('unix:///srv/dev/blacksheep-bridge/var/run/deploy/deploy.sock', $errno, $errstr, 3);
     if (!$worker) fail_bridge(503, 'Deployment manager unavailable');
     trace_bridge('deployment_socket_connected');
     stream_set_timeout($worker, 5);

@@ -4,8 +4,12 @@ set -Eeuo pipefail
 printf '%s\n' 'BRIDGE_TRACE {"file":"install-bridge.sh","step":"installer_started","ok":true}'
 [[ $EUID -eq 0 ]] || { echo 'Run on the server as root.'; exit 1; }
 SOURCE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-[[ "$SOURCE" == /srv/apps/blacksheep-bridge ]] || { echo 'Expected live checkout /srv/apps/blacksheep-bridge.'; exit 1; }
-for f in public/bridge.php templates/response.php services/diagnostic_service.py deploy/blacksheep-bridge.service; do
+case "$SOURCE" in
+ /srv/apps/blacksheep-bridge) SERVICE=blacksheep-bridge; API_PATH=/openai/bridge; API_HOST=blacksheep-node-c04fe.com ;;
+ /srv/dev/blacksheep-bridge) SERVICE=blacksheep-bridge-dev; API_PATH=/; API_HOST=dev.bridge.blacksheep-node-c04fe.com ;;
+ *) echo 'Expected /srv/dev/blacksheep-bridge or /srv/apps/blacksheep-bridge.'; exit 1 ;;
+esac
+for f in public/index.php templates/response.php services/diagnostic_service.py deploy/blacksheep-bridge.service; do
   [[ -f "$SOURCE/$f" && ! -L "$SOURCE/$f" ]] || { echo "Missing or unexpected file: $f"; exit 1; }
 done
 [[ ! -L "$SOURCE/var" ]]
@@ -13,7 +17,7 @@ done
 SECRETS_ROOT=${BLACKSHEEP_SECRETS_ROOT:-/srv/secrets}
 [[ "$SECRETS_ROOT" =~ ^/[a-zA-Z0-9_/-]+$ && ! -L "$SECRETS_ROOT" && ! -L "$SECRETS_ROOT/blacksheep-bridge" ]]
 export BLACKSHEEP_SECRETS_ROOT="$SECRETS_ROOT"
-php -l "$SOURCE/public/bridge.php"
+php -l "$SOURCE/public/index.php"
 php -l "$SOURCE/templates/response.php"
 python3 - "$SOURCE/services/diagnostic_service.py" <<'PY'
 import ast,sys
@@ -26,12 +30,12 @@ if ! id blacksheep-bridge >/dev/null 2>&1; then
 fi
 install -d -o root -g root -m 0755 "$SOURCE/var" "$SOURCE/var/run" "$SOURCE/var/backups"
 install -d -o blacksheep-bridge -g www-data -m 0750 "$SOURCE/var/run/diagnostic"
-chmod 0755 /srv/apps "$SOURCE" "$SOURCE/public" "$SOURCE/templates" "$SOURCE/services"
+chmod 0755 "$(dirname "$SOURCE")" "$SOURCE" "$SOURCE/public" "$SOURCE/templates" "$SOURCE/services"
 chown root:www-data "$SECRETS_ROOT/blacksheep-bridge" "$TOKEN"
 chmod 0750 "$SECRETS_ROOT/blacksheep-bridge"
 chmod 0640 "$TOKEN"
-CONF=/etc/apache2/conf-available/blacksheep-bridge.conf
-UNIT=/etc/systemd/system/blacksheep-bridge.service
+CONF="/etc/apache2/conf-available/$SERVICE.conf"
+UNIT="/etc/systemd/system/$SERVICE.service"
 [[ ! -L "$CONF" && ! -L "$UNIT" ]]
 if [[ -f "$CONF" ]]; then
  [[ $(cat "$CONF") == *'Managed by blacksheep-bridge/'* ]] || { echo 'Unrecognized Apache config; stopping.'; exit 1; }
@@ -42,48 +46,66 @@ chmod 0700 "$BACKUP"
 [[ ! -f "$UNIT" ]] || cp -a "$UNIT" "$BACKUP/diagnostic.service"
 rollback() {
  code=$?; trap - ERR; set +e
- if [[ -f "$BACKUP/apache.conf" ]]; then cp -a "$BACKUP/apache.conf" "$CONF"; else a2disconf blacksheep-bridge >/dev/null; rm -f "$CONF"; fi
+ if [[ -f "$BACKUP/apache.conf" ]]; then cp -a "$BACKUP/apache.conf" "$CONF"; else a2disconf "$SERVICE" >/dev/null; rm -f "$CONF"; fi
  if [[ -f "$BACKUP/diagnostic.service" ]]; then cp -a "$BACKUP/diagnostic.service" "$UNIT"; else rm -f "$UNIT"; fi
  systemctl daemon-reload
- systemctl restart blacksheep-bridge.service
+ systemctl restart "$SERVICE.service"
  apache2ctl -t && systemctl reload apache2
  echo "Setup failed; previous system configuration restored. Backup: $BACKUP"
  exit "$code"
 }
 trap rollback ERR
-install -o root -g root -m 0644 "$SOURCE/deploy/blacksheep-bridge.service" "$UNIT"
+sed "s|/srv/apps/blacksheep-bridge|$SOURCE|g" "$SOURCE/deploy/blacksheep-bridge.service" > "$UNIT"
+chmod 0644 "$UNIT"
+if [[ "$SERVICE" == blacksheep-bridge-dev ]]; then
+cat > "$CONF" <<APACHE
+# Managed by blacksheep-bridge/install-bridge.sh. Development virtual host.
+<VirtualHost *:80>
+    ServerName $API_HOST
+    DocumentRoot "$SOURCE/public"
+    DirectoryIndex index.php
+    <Directory "$SOURCE/public">
+        SetEnv BLACKSHEEP_SECRETS_ROOT "$SECRETS_ROOT"
+        Require all granted
+        Options -Indexes
+        AllowOverride None
+    </Directory>
+</VirtualHost>
+APACHE
+else
 cat > "$CONF" <<APACHE
 # Managed by blacksheep-bridge/install-bridge.sh. Only the API entry point is public.
-AliasMatch "^/openai/bridge$" "/srv/apps/blacksheep-bridge/public/bridge.php"
-<Directory "/srv/apps/blacksheep-bridge/public">
+AliasMatch "^$API_PATH$" "$SOURCE/public/index.php"
+<Directory "$SOURCE/public">
     SetEnv BLACKSHEEP_SECRETS_ROOT "$SECRETS_ROOT"
     Require all granted
     Options -Indexes
     AllowOverride None
 </Directory>
 APACHE
+fi
 chmod 0644 "$CONF"
 systemd-analyze verify "$UNIT"
 systemctl daemon-reload
-systemctl restart blacksheep-bridge.service
-systemctl enable blacksheep-bridge.service >/dev/null
+systemctl restart "$SERVICE.service"
+systemctl enable "$SERVICE.service" >/dev/null
 for attempt in {1..50}; do
  [[ -S "$SOURCE/var/run/diagnostic/bridge.sock" ]] && break
  sleep 0.1
 done
-systemctl is-active --quiet blacksheep-bridge.service
+systemctl is-active --quiet "$SERVICE.service"
 [[ -S "$SOURCE/var/run/diagnostic/bridge.sock" ]]
-a2enconf blacksheep-bridge >/dev/null
+a2enconf "$SERVICE" >/dev/null
 apache2ctl -t
 systemctl reload apache2
-python3 - <<'PY'
+BRIDGE_API_PATH="$API_PATH" BRIDGE_API_HOST="$API_HOST" python3 - <<'PY'
 import json,urllib.request,urllib.error,os
 from pathlib import Path
-base='http://127.0.0.1/openai/bridge'
+base='http://127.0.0.1'+os.environ['BRIDGE_API_PATH']
 token=(Path(os.environ['BLACKSHEEP_SECRETS_ROOT'])/'blacksheep-bridge/token').read_text().strip()
 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def call(suffix='',data=None,key=None):
- h={'Host':'blacksheep-node-c04fe.com'}
+ h={'Host':os.environ['BRIDGE_API_HOST']}
  if data is not None:h['Content-Type']='application/json'
  if key is not None:h['X-Bridge-Token']=key
  q=urllib.request.Request(base+suffix,data=None if data is None else json.dumps(data).encode(),headers=h)
@@ -108,5 +130,5 @@ assert status==200 and json.loads(text)['ok'] is True,text
 print('PASS: JSON discovery, external HTML template, diagnostics and shared-token authentication')
 PY
 trap - ERR
-echo 'Bridge runs directly from /srv/apps/blacksheep-bridge. No application source copied.'
+echo "Bridge runs directly from $SOURCE at http://$API_HOST$API_PATH."
 echo "System configuration backup: $BACKUP"
