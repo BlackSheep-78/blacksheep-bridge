@@ -1,4 +1,4 @@
-"""Create one GitHub repository, its deploy key, and its local Bridge registration."""
+"""Create or clone a GitHub repository, its deploy key, and local registration."""
 import json
 import os
 from pathlib import Path
@@ -11,7 +11,11 @@ import urllib.request
 
 
 def validate(data):
-    if set(data) - {'action', 'environment', 'project', 'owner', 'name', 'private', 'description'}:
+    cloning = data.get('action') == 'clone_repository'
+    allowed = {'action', 'environment', 'project', 'owner', 'name'}
+    if not cloning:
+        allowed.update({'private', 'description'})
+    if set(data) - allowed:
         raise ValueError('Unknown repository creation parameter')
     if not isinstance(data.get('name'), str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,99}', data['name']):
         raise ValueError('name must be a lowercase repository name, not a path')
@@ -65,6 +69,7 @@ def provision(config_path, data, checkpoint):
     application = Path(config['application_root'])
     if root.is_symlink() or root.resolve() != application.resolve().parent or config_path.resolve() != application.resolve() / 'var/config/instance.json':
         raise ValueError('Repository root must belong to this Bridge instance')
+    cloning = data.get('action') == 'clone_repository'
     owner, name = data['owner'], data['name']
     target = root / name
     if target.exists() or target.is_symlink() or name in config['projects']:
@@ -85,21 +90,32 @@ def provision(config_path, data, checkpoint):
     if key_dir.is_symlink():
         raise ValueError('Deploy-key directory must not be a symlink')
     key_dir.mkdir(mode=0o700, exist_ok=True)
-    key = key_dir / (owner + '--' + name)
-    if key.exists() or key.with_suffix('.pub').exists() or key.is_symlink():
+    # Keep environment-specific clone keys separate when instances share secrets.
+    suffix = '--' + config['environment'] + '--clone' if cloning else ''
+    key = key_dir / (owner + '--' + name + suffix)
+    if key.exists() or Path(str(key) + '.pub').exists() or key.is_symlink() or Path(str(key) + '.pub').is_symlink():
         raise ValueError('Deploy-key path already exists; inspect the earlier job before retrying')
+    full_name = owner + '/' + name
+    if cloning:
+        repo = github.request('GET', '/repos/' + full_name)
+        if repo.get('full_name', '').lower() != full_name.lower():
+            raise RuntimeError('GitHub returned an unexpected repository identity')
+        if not repo.get('permissions', {}).get('admin'):
+            raise ValueError('Repository admin permission is required to provision its deploy key')
+        checkpoint(repository_verified=True, repository_url='https://github.com/' + full_name)
     subprocess.run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'Bridge ' + name,
                     '-f', str(key)], check=True, timeout=30, stdin=subprocess.DEVNULL,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     key.chmod(0o600)
-    repo = github.request('POST', '/user/repos', {'name': name, 'private': data.get('private', True),
-                            'description': data.get('description', ''), 'auto_init': True})
-    full_name = owner + '/' + name
-    if repo.get('full_name', '').lower() != full_name.lower():
-        raise RuntimeError('GitHub returned an unexpected repository identity')
-    checkpoint(repository_created=True, repository_url='https://github.com/' + full_name)
+    checkpoint(deploy_key_generated=True)
+    if not cloning:
+        repo = github.request('POST', '/user/repos', {'name': name, 'private': data.get('private', True),
+                                'description': data.get('description', ''), 'auto_init': True})
+        if repo.get('full_name', '').lower() != full_name.lower():
+            raise RuntimeError('GitHub returned an unexpected repository identity')
+        checkpoint(repository_created=True, repository_url='https://github.com/' + full_name)
     github.request('POST', '/repos/' + full_name + '/keys',
-                   {'title': 'Bridge ' + config['environment'], 'key': Path(str(key) + '.pub').read_text().strip(), 'read_only': False})
+                   {'title': 'Bridge ' + config['environment'], 'key': Path(str(key) + '.pub').read_text().strip(), 'read_only': cloning and config.get('profile') == 'deployment'})
     checkpoint(deploy_key_added=True)
     ssh = 'ssh -F /dev/null -i {} -o IdentityAgent=none -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile={} -o GlobalKnownHostsFile=/dev/null'.format(shlex.quote(str(key)), shlex.quote(str(known_hosts)))
     env = dict(os.environ, GIT_SSH_COMMAND=ssh, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_NOSYSTEM='1')
@@ -113,7 +129,9 @@ def provision(config_path, data, checkpoint):
             raise RuntimeError('Repository Git operation failed; existing repository and key preserved for inspection')
         return result.stdout.strip()
     git('clone', '--', origin, str(target))
+    checkpoint(repository_cloned=True)
     git('-C', str(target), 'config', 'core.sshCommand', ssh)
+    git('-C', str(target), 'rev-parse', '--verify', 'HEAD')
     branch = git('-C', str(target), 'symbolic-ref', '--short', 'HEAD')
     if git('-C', str(target), 'rev-parse', '--show-toplevel') != str(target):
         raise RuntimeError('Clone did not create an independent repository')

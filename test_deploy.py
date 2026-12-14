@@ -293,4 +293,80 @@ class RepositoryCreationTests(unittest.TestCase):
   self.assertIn('blacksheep-storm',updated['projects']);self.assertEqual(updated['projects']['blacksheep-storm']['origin'],'git@github.com:BlackSheep-78/blacksheep-storm.git')
   self.assertTrue(client.request.call_args_list[1].args[2]['private']);self.assertFalse(client.request.call_args_list[2].args[2]['read_only']);self.assertTrue(changes[-1]['repository_registered']);self.assertNotIn('private-key',json.dumps(changes))
 
+class RepositoryCloneTests(unittest.TestCase):
+ setUp = RepositoryCreationTests.setUp
+ def test_clone_rejects_paths_credentials_and_creation_options(self):
+  for extra in ({'name':'../escape'},{'token':'secret'},{'private':True},{'description':'no'},{'path':'/srv/apps'}):
+   with self.assertRaises(ValueError):self.p.validate(dict(self.data,action='clone_repository',**extra))
+ def exercise_clone(self, environment='live', failure=None):
+  config=json.loads(self.config.read_text());config.update(environment=environment,profile='deployment' if environment=='live' else 'authoring');self.config.write_text(json.dumps(config))
+  client=Mock()
+  def api(method,path,body=None):
+   if path=='/user':return {'login':'BlackSheep-78'}
+   if method=='GET':
+    if failure=='missing':raise RuntimeError('GitHub GET returned HTTP 404')
+    return {'full_name':'Other/repo' if failure=='identity' else 'BlackSheep-78/blacksheep-storm','permissions':{'admin':failure!='admin'}}
+   return {}
+  client.request.side_effect=api
+  commands=[];changes=[]
+  def command(args,**kw):
+   commands.append(args)
+   if args[0]=='ssh-keygen':
+    key=Path(args[-1]);key.write_text('private-key');Path(str(key)+'.pub').write_text('ssh-ed25519 public-key')
+   if 'clone' in args and failure=='clone':return Mock(returncode=1,stdout='')
+   out=''
+   if 'symbolic-ref' in args:out='main'
+   if '--show-toplevel' in args:out=str(self.root/'blacksheep-storm')
+   return Mock(returncode=0,stdout=out)
+  with patch.object(self.p,'GitHub',return_value=client),patch.object(self.p.Path,'home',return_value=self.home),patch.object(self.p.subprocess,'run',side_effect=command):
+   if failure:
+    with self.assertRaises((ValueError,RuntimeError)):self.p.provision(self.config,dict(self.data,action='clone_repository'),lambda **kw:changes.append(kw))
+    self.assertNotIn('blacksheep-storm',json.loads(self.config.read_text())['projects'])
+    if failure!='clone':self.assertEqual(commands,[])
+   else:
+    result=self.p.provision(self.config,dict(self.data,action='clone_repository'),lambda **kw:changes.append(kw))
+    self.assertIn('blacksheep-storm',result['projects'])
+    self.assertEqual(self.config.stat().st_mode & 0o777,0o640)
+    self.assertTrue(changes[-1]['repository_registered'])
+    self.assertTrue(any(c.get('repository_cloned') for c in changes))
+    self.assertFalse(any(c.get('repository_created') for c in changes))
+    posts=[c for c in client.request.call_args_list if c.args[0]=='POST']
+    self.assertEqual(len(posts),1);self.assertTrue(posts[0].args[1].endswith('/keys'))
+    self.assertEqual(posts[0].args[2]['read_only'],environment=='live')
+    self.assertIn('--'+environment+'--clone',next(c for c in commands if c[0]=='ssh-keygen')[-1])
+    self.assertNotIn('private-key',json.dumps(changes))
+ def test_clone_live_adds_read_only_key_without_creating_repository(self):self.exercise_clone()
+ def test_clone_dev_adds_write_key(self):self.exercise_clone('dev')
+ def test_missing_repository_leaves_no_key_or_registration(self):self.exercise_clone(failure='missing')
+ def test_admin_permission_required_before_generating_key(self):self.exercise_clone(failure='admin')
+ def test_unexpected_identity_rejected_before_key_generation(self):self.exercise_clone(failure='identity')
+ def test_clone_failure_does_not_register_partial_checkout(self):self.exercise_clone(failure='clone')
+ def test_clone_is_supported_in_both_profiles(self):
+  self.assertIn('clone_repository',m.AUTHORING_ACTIONS)
+  self.assertIn('clone_repository',m.DEPLOYMENT_ACTIONS)
+
+class CloneDispatchTests(Fixture):
+ def test_live_clone_uses_async_job_and_refreshes_registry(self):
+  import repository_provision
+  manager=self.managers['live'];manager.permissions=frozenset(m.DEPLOYMENT_ACTIONS);manager.registry_refresh=Mock()
+  updated={'projects':{'blacksheep-core':{}}}
+  def provision(path,data,checkpoint):
+   self.assertEqual(path,manager.repo/'var/config/instance.json')
+   self.assertEqual(data,{'action':'clone_repository','owner':'BlackSheep-78','name':'blacksheep-core'})
+   checkpoint(repository_cloned=True,repository_registered=True)
+   return updated
+  with patch.object(repository_provision,'provision',side_effect=provision):
+   job=self.wait('live','clone_repository',owner='BlackSheep-78',name='blacksheep-core')
+  self.assertEqual(job['state'],'succeeded');self.assertTrue(job['repository_registered'])
+  manager.registry_refresh.assert_called_once_with(updated)
+  self.assertEqual(self.head('dev'),self.initial)
+ def test_clone_rejected_for_non_bridge_project(self):
+  manager=self.managers['live'];manager.config['project']='speakify'
+  self.assertNotIn('clone_repository',manager.actions())
+  with self.assertRaisesRegex(ValueError,'Bridge project'):
+   manager.request({'action':'clone_repository','owner':'BlackSheep-78','name':'blacksheep-core'})
+ def test_clone_rejects_peer_environment(self):
+  with self.assertRaisesRegex(ValueError,'only environment'):
+   self.managers['dev'].request({'action':'clone_repository','environment':'live','owner':'BlackSheep-78','name':'blacksheep-core'})
+
 if __name__=='__main__':unittest.main()

@@ -121,6 +121,6 @@ class RegistryPermissionTests(unittest.TestCase):
   registry=self.registry(m.AUTHORING_ACTIONS)
   with self.assertRaises(ValueError):registry.request({'action':'read','project':'outside','path':'file'})
  def test_permissions_are_exposed_without_peer_environment(self):
-  reply=self.registry(m.DEPLOYMENT_ACTIONS).request({'action':'projects'});self.assertEqual(reply['projects'][0]['actions'],['install','pull','status'])
+  reply=self.registry(m.DEPLOYMENT_ACTIONS).request({'action':'projects'});self.assertEqual(reply['projects'][0]['actions'],['clone_repository','install','pull','status'])
 
 if __name__=='__main__':unittest.main()

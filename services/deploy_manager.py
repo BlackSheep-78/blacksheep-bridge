@@ -18,8 +18,8 @@ import contextlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_access import Files, parts, MAX_REQUEST_BYTES
 
-AUTHORING_ACTIONS = ('create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','diff','commit','push')
-DEPLOYMENT_ACTIONS = ('projects','status','pull','install')
+AUTHORING_ACTIONS = ('clone_repository','create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','diff','commit','push')
+DEPLOYMENT_ACTIONS = ('clone_repository','projects','status','pull','install')
 FILE_ACTIONS = ('list','scan','read','search','write','mkdir')
 
 def trace_event(step, ok=True, file='services/deploy_manager.py'):
@@ -205,7 +205,7 @@ class Manager:
     def actions(self):
         self.discover_installer()
         actions = set(self.permissions) - {'projects'}
-        if self.config.get('project', 'blacksheep-bridge') != 'blacksheep-bridge': actions.discard('create_repository')
+        if self.config.get('project', 'blacksheep-bridge') != 'blacksheep-bridge': actions.difference_update({'create_repository', 'clone_repository'})
         if not self.config.get('installer'): actions.discard('install')
         if self.config.get('test_commands') == []: actions.discard('test')
         return sorted(actions)
@@ -394,7 +394,7 @@ class Manager:
             raise ValueError('This instance serves only environment=' + self.environment)
         op = data.get('action')
         if op not in self.permissions: raise ValueError('Action is not permitted by this instance configuration')
-        if op in ('create_repository', 'pull', 'test', 'install', 'commit', 'push') and (self.state / 'worker-update.pending').exists():
+        if op in ('create_repository', 'clone_repository', 'pull', 'test', 'install', 'commit', 'push') and (self.state / 'worker-update.pending').exists():
             pending_id = (self.state / 'worker-update.pending').read_text()
             if re.fullmatch(r'[0-9a-f]{32}', pending_id):
                 self.recover_worker_update(json.loads((self.state / (pending_id + '.json')).read_text()))
@@ -431,12 +431,12 @@ class Manager:
                     f.seek(max(0, log.stat().st_size - 4000))
                     result['log_tail'] = f.read().decode('utf-8', errors='replace')
             return {'ok': True, 'job': result}
-        if op == 'create_repository':
+        if op in ('create_repository', 'clone_repository'):
             if self.config.get('project', 'blacksheep-bridge') != 'blacksheep-bridge':
-                raise ValueError('Repository creation belongs to the Bridge project')
+                raise ValueError('Repository provisioning belongs to the Bridge project')
             from repository_provision import validate
             validate(data)
-        if op not in ('create_repository', 'pull', 'test', 'install', 'commit', 'push'):
+        if op not in ('create_repository', 'clone_repository', 'pull', 'test', 'install', 'commit', 'push'):
             raise ValueError('Unsupported action')
         if op == 'install': self.discover_installer()
         if op == 'install' and not self.config.get('installer'): raise ValueError('No installer configured for this project')
@@ -462,8 +462,8 @@ class Manager:
             job = {'trace': [trace_event('job_queued')], 'job_id': uuid.uuid4().hex, 'project': self.config.get('project', 'blacksheep-bridge'), 'action': op, 'environment': environment, 'state': 'queued', 'created_at': time.time()}
             if op in ('test', 'install'):
                 job['requested_commit'] = commit
-            if op == 'create_repository':
-                job['parameters'] = {k: data[k] for k in ('owner', 'name', 'private', 'description') if k in data}
+            if op in ('create_repository', 'clone_repository'):
+                job['parameters'] = {k: data[k] for k in ('action', 'owner', 'name', 'private', 'description') if k in data}
             if op in ('commit','push'):
                 job['parameters']={k:data[k] for k in ('expected_head','expected_snapshot','paths','message','author') if k in data}
             self.save(job)
@@ -499,7 +499,7 @@ class Manager:
                 job['trace'].append(trace_event('repository_validated'))
                 before = self.git('rev-parse', 'HEAD')
                 job['previous_commit'] = before
-                if job['action'] == 'create_repository':
+                if job['action'] in ('create_repository', 'clone_repository'):
                     from repository_provision import provision
                     def checkpoint(**fields):
                         job.update(fields)

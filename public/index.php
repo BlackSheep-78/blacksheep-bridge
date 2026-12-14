@@ -18,6 +18,7 @@ $trace = array(array('file' => 'public/index.php', 'step' => 'php_reached', 'ok'
 function bridge_respond($response) {
     global $bridgeView, $trace, $bridgeUrl, $bridgeActions, $instance;
     if (isset($response['requests'][2]['parameters'])) {
+        if (!in_array('clone_repository', $bridgeActions, true)) unset($response['requests'][2]['parameters']['clone_repository']);
         if (!in_array('create_repository', $bridgeActions, true)) unset($response['requests'][2]['parameters']['create_repository']);
         if (!in_array('test', $bridgeActions, true)) unset($response['requests'][2]['parameters']['test']);
         if (!in_array('read', $bridgeActions, true)) unset($response['requests'][2]['parameters']['files']);
@@ -88,6 +89,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
                     'git' => array('diff' => array('action'=>'diff','project'=>'registered project','paths'=>array('selected/file')),
                         'commit' => array('action'=>'commit','paths'=>array('selected/file'),'expected_head'=>'from diff','expected_snapshot'=>'from diff','message'=>'commit message','author'=>array('name'=>'author name','email'=>'author email')),
                         'push' => array('action'=>'push','expected_head'=>'exact commit to publish')),
+                    'clone_repository' => array('action'=>'clone_repository','project'=>'blacksheep-bridge','owner'=>'GitHub account login','name'=>'existing-repository','description'=>'Clone an existing repository into this instance repository root and register it. Returns job_id. Automatically provisions an environment-specific deploy key (read-only for deployment profile). Requires protected GitHub credential, repository admin permission and verified GitHub host key. Refuses existing folders or registrations; never configures Apache.'),
                     'create_repository' => array('action'=>'create_repository','project'=>'blacksheep-bridge','owner'=>'GitHub account login','name'=>'new-repository','private'=>true,'description'=>'Optional description; private defaults to true. Returns job_id. Requires protected server GitHub authorization; creates repository, per-repo deploy key, clone and registration. It does not configure a website.'),
                     'pull' => array('action' => 'pull', 'environment' => $bridgeEnvironment, 'project' => 'Registered name returned by projects'),
                     'test' => array('action' => 'test', 'environment' => $bridgeEnvironment, 'suite' => 'internal (default) or acceptance', 'commit' => 'Required for internal tests only: full commit hash from this instance pull',
@@ -105,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
             '403' => 'HTTPS required when HTTP deployment disabled', '405' => 'Unsupported method',
             '413' => 'Request too large', '422' => 'Deployment worker rejected request',
             '502' => 'Invalid backend response', '503' => 'Backend or token configuration unavailable'),
-        'next' => 'Use only advertised actions. File and Git authoring is available in the authoring profile; deployment profile allows pull/install and job status only. Poll asynchronous jobs. After the initial bootstrap, install jobs refresh changed worker code through an independent updater; poll the same job ID across the restart.'
+        'next' => 'Use only advertised actions. File and Git authoring is available in the authoring profile; deployment profile allows cloning existing repositories, pull/install and job status. Poll asynchronous jobs. After the initial bootstrap, install jobs refresh changed worker code through an independent updater; poll the same job ID across the restart.'
     ));
     exit;
 }
