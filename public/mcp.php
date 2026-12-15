@@ -1,5 +1,6 @@
 <?php
 /** Minimal stateless MCP Streamable HTTP endpoint. No privileged Bridge actions. */
+require_once dirname(__DIR__) . '/lib/bridge_core.php';
 header('Cache-Control: no-store');
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
@@ -51,7 +52,7 @@ switch ($request['method']) {
         if (($params['name'] ?? null) !== 'bridge_info') mcp_error($id, -32602, 'Unknown tool');
         $args = $params['arguments'] ?? [];
         if (!is_array($args) || count($args) !== 0) mcp_error($id, -32602, 'bridge_info accepts no arguments');
-        $result = ['content'=>[['type'=>'text','text'=>'Black Sheep Bridge MCP adapter is responding. Private Bridge tools are disabled pending OAuth and authorization checks.']]];
+        $result = ['content'=>[['type'=>'text','text'=>bridge_core_public_info()]]];
         break;
     default:
         mcp_error($id, -32601, 'Method not found');

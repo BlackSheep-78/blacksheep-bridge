@@ -4,6 +4,7 @@ header('Cache-Control: no-store');
 $bridgeView = isset($_GET['view']) ? $_GET['view'] : 'json';
 unset($_GET['view']);
 $bridgeRoot = dirname(__DIR__);
+require_once $bridgeRoot . '/lib/bridge_core.php';
 $instance = json_decode(@file_get_contents($bridgeRoot . '/var/config/instance.json'), true);
 if (!is_array($instance) || !isset($instance['schema_version'], $instance['application_root'], $instance['environment'], $instance['api_url'], $instance['secrets_root'], $instance['permissions'], $instance['profile']) || $instance['schema_version'] !== 4 || realpath($instance['application_root']) !== realpath($bridgeRoot)) {
     header('Content-Type: application/json; charset=utf-8');
@@ -141,22 +142,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     if (!is_array($deploy) || !isset($deploy['action']) || !in_array($deploy['action'], $bridgeActions, true)) {
         fail_bridge(400, 'Action is unavailable in this instance; consult discovery actions');
     }
-    $worker = @stream_socket_client('unix://' . $bridgeRoot . '/var/run/deploy/deploy.sock', $errno, $errstr, 3);
-    if (!$worker) fail_bridge(503, 'Deployment manager unavailable');
-    trace_bridge('deployment_socket_connected');
-    stream_set_timeout($worker, 15);
-    $wire = json_encode($deploy, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
-    $offset = 0;
-    while ($offset < strlen($wire)) {
-        $n = fwrite($worker, substr($wire, $offset));
-        if ($n === false || $n === 0) fail_bridge(502, 'Deployment request failed');
-        $offset += $n;
+    $result = bridge_core_dispatch($bridgeRoot, $deploy);
+    if (isset($result['_http'])) {
+        $status = $result['_http'];
+        unset($result['_http']);
+        fail_bridge($status, $result['error']);
     }
-    trace_bridge('request_sent_to_deployment_worker');
-    $response = fgets($worker, 2097152);
-    fclose($worker);
-    $result = $response === false ? null : json_decode($response, true);
-    if (!is_array($result)) fail_bridge(502, 'Invalid deployment response');
+    trace_bridge('deployment_response_received');
     if (isset($result['trace']) && is_array($result['trace'])) $trace = array_merge($trace, $result['trace']);
     trace_bridge('deployment_response_received');
     if (isset($result['ok']) && $result['ok'] === false) http_response_code(422);

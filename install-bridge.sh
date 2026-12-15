@@ -25,7 +25,7 @@ API_PATH=${INSTANCE_VALUES[1]}
 API_HOST=${INSTANCE_VALUES[2]}
 SECRETS_ROOT=${INSTANCE_VALUES[3]}
 SERVICE="blacksheep-bridge-$ENVIRONMENT"
-for f in public/index.php public/mcp.php templates/response.php services/diagnostic_service.py services/file_access.py deploy/blacksheep-bridge.service; do
+for f in public/index.php public/mcp.php lib/bridge_core.php templates/response.php services/diagnostic_service.py services/file_access.py deploy/blacksheep-bridge.service; do
   [[ -f "$SOURCE/$f" && ! -L "$SOURCE/$f" ]] || { echo "Missing or unexpected file: $f"; exit 1; }
 done
 [[ ! -L "$SOURCE/var" ]]
@@ -33,6 +33,7 @@ done
 export BLACKSHEEP_SECRETS_ROOT="$SECRETS_ROOT"
 php -l "$SOURCE/public/index.php"
 php -l "$SOURCE/public/mcp.php"
+php -l "$SOURCE/lib/bridge_core.php"
 php -l "$SOURCE/templates/response.php"
 python3 - "$SOURCE/services/diagnostic_service.py" <<'PY'
 import ast,sys
