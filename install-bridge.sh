@@ -25,7 +25,7 @@ API_PATH=${INSTANCE_VALUES[1]}
 API_HOST=${INSTANCE_VALUES[2]}
 SECRETS_ROOT=${INSTANCE_VALUES[3]}
 SERVICE="blacksheep-bridge-$ENVIRONMENT"
-for f in public/index.php public/mcp.php lib/bridge_core.php templates/response.php services/diagnostic_service.py services/file_access.py deploy/blacksheep-bridge.service; do
+for f in public/index.php public/mcp.php public/oauth-authorize.php public/oauth-token.php public/oauth-metadata.php public/oauth-protected-resource-metadata.php lib/oauth_store.php lib/oauth_pkce.php lib/oauth_guard.php lib/bridge_core.php templates/response.php services/diagnostic_service.py services/file_access.py deploy/blacksheep-bridge.service; do
   [[ -f "$SOURCE/$f" && ! -L "$SOURCE/$f" ]] || { echo "Missing or unexpected file: $f"; exit 1; }
 done
 [[ ! -L "$SOURCE/var" ]]
@@ -33,6 +33,7 @@ done
 export BLACKSHEEP_SECRETS_ROOT="$SECRETS_ROOT"
 php -l "$SOURCE/public/index.php"
 php -l "$SOURCE/public/mcp.php"
+for f in public/oauth-authorize.php public/oauth-token.php public/oauth-metadata.php public/oauth-protected-resource-metadata.php lib/oauth_store.php lib/oauth_pkce.php lib/oauth_guard.php; do php -l "$SOURCE/$f"; done
 php -l "$SOURCE/lib/bridge_core.php"
 php -l "$SOURCE/templates/response.php"
 python3 - "$SOURCE/services/diagnostic_service.py" <<'PY'
@@ -81,6 +82,10 @@ cat > "$CONF" <<APACHE
     DocumentRoot "$SOURCE/public"
     DirectoryIndex index.php
     Alias "/mcp" "$SOURCE/public/mcp.php"
+    Alias "/oauth/authorize" "$SOURCE/public/oauth-authorize.php"
+    Alias "/oauth/token" "$SOURCE/public/oauth-token.php"
+    Alias "/.well-known/oauth-authorization-server" "$SOURCE/public/oauth-metadata.php"
+    Alias "/.well-known/oauth-protected-resource" "$SOURCE/public/oauth-protected-resource-metadata.php"
     <Directory "$SOURCE/public">
         SetEnv BLACKSHEEP_SECRETS_ROOT "$SECRETS_ROOT"
         Require all granted
@@ -94,6 +99,10 @@ cat > "$CONF" <<APACHE
 # Managed by blacksheep-bridge/install-bridge.sh. Only the API entry point is public.
 AliasMatch "^$API_PATH$" "$SOURCE/public/index.php"
 AliasMatch "^${API_PATH%/}/mcp$" "$SOURCE/public/mcp.php"
+AliasMatch "^${API_PATH%/}/oauth/authorize$" "$SOURCE/public/oauth-authorize.php"
+AliasMatch "^${API_PATH%/}/oauth/token$" "$SOURCE/public/oauth-token.php"
+AliasMatch "^${API_PATH%/}/.well-known/oauth-authorization-server$" "$SOURCE/public/oauth-metadata.php"
+AliasMatch "^${API_PATH%/}/.well-known/oauth-protected-resource$" "$SOURCE/public/oauth-protected-resource-metadata.php"
 <Directory "$SOURCE/public">
     SetEnv BLACKSHEEP_SECRETS_ROOT "$SECRETS_ROOT"
     Require all granted
@@ -137,7 +146,16 @@ def call(suffix='',data=None,key=None):
  try:
   with opener.open(q,timeout=10) as r:return r.status,r.headers.get_content_type(),r.read().decode()
  except urllib.error.HTTPError as e:return e.code,e.headers.get_content_type(),e.read().decode()
-status,kind,text=call();d=json.loads(text)
+def require_json(status,kind,text,context):
+ if not text.strip():
+  raise RuntimeError(f'{context}: empty HTTP response (status={status}, content-type={kind}); check Apache vhost routing and error log')
+ if kind!='application/json':
+  raise RuntimeError(f'{context}: expected JSON, got HTTP {status}, content-type={kind}, body={text[:300]!r}')
+ try:
+  return json.loads(text)
+ except json.JSONDecodeError as exc:
+  raise RuntimeError(f'{context}: invalid JSON, HTTP {status}, body={text[:300]!r}') from exc
+status,kind,text=call();d=require_json(status,kind,text,'Bridge discovery')
 assert status==200 and kind=='application/json' and d['api']=='Blacksheep Bridge',d
 management=next(item for item in d['requests'] if item.get('header')=='X-Bridge-Deploy-Token')
 assert all(a in management['actions'] for a in ['pull','install','status','projects']),d
@@ -146,13 +164,13 @@ status,kind,text=call('?view=html')
 assert status==200 and kind=='text/html' and '<h1>Bridge diagnostics</h1>' in text
 assert token not in text,'HTML exposed credential'
 for suffix in ('?test=php','?test=chain','?test=status'):
- status,kind,text=call(suffix);assert status==200 and json.loads(text)['ok'] is True,text
+ status,kind,text=call(suffix);assert status==200 and require_json(status,kind,text,'Bridge diagnostic/authentication')['ok'] is True,text
 status,kind,text=call('?view=html&test=php')
 assert status==200 and kind=='text/html' and 'blacksheep-bridge-php' in text
 for key in (None,token+'-wrong'):
  status,kind,text=call(data={'operation':'echo','message':'Installer authentication check'},key=key);assert status==401,text
 status,kind,text=call(data={'operation':'echo','message':'Installer authentication check'},key=token)
-assert status==200 and json.loads(text)['ok'] is True,text
+assert status==200 and require_json(status,kind,text,'Bridge diagnostic/authentication')['ok'] is True,text
 print('PASS: JSON discovery, external HTML template, diagnostics and shared-token authentication')
 PY
 trap - ERR

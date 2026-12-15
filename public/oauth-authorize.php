@@ -97,6 +97,7 @@ try {
             !hash_equals($pending['csrf'], $_POST['csrf']) || $pending['created'] + 600 < time()) {
             fail_auth(400, 'Invalid consent');
         }
+        if (parse_url($pending['redirect'], PHP_URL_FRAGMENT) !== null) fail_auth(400, 'Invalid redirect');
         $code = bridge_oauth_issue_code(bridge_oauth_db(), $pending['client'],
             $pending['redirect'], $pending['challenge'], $pending['subject']);
         $separator = str_contains($pending['redirect'], '?') ? '&' : '?';

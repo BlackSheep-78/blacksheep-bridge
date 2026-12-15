@@ -47,9 +47,20 @@ switch ($request['method']) {
             'name'=>'bridge_info',
             'description'=>'Return non-sensitive static information about this MCP adapter. Does not access projects, files, or private Bridge data.',
             'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]
+        ],[
+            'name'=>'oauth_status',
+            'description'=>'Verify OAuth bearer authentication without exposing private Bridge data.',
+            'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]
         ]]];
         break;
     case 'tools/call':
+        if (($params['name'] ?? null) === 'oauth_status') {
+            $args = $params['arguments'] ?? [];
+            if (!is_array($args) || count($args) !== 0) mcp_error($id, -32602, 'oauth_status accepts no arguments');
+            bridge_require_oauth();
+            $result = ['content'=>[['type'=>'text','text'=>'OAuth authentication verified']]];
+            break;
+        }
         if (($params['name'] ?? null) !== 'bridge_info') {
             // Fail closed: private tools remain unavailable until a trusted
             // authorization server and per-project permissions are wired up.
