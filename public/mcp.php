@@ -1,6 +1,7 @@
 <?php
 /** Minimal stateless MCP Streamable HTTP endpoint. No privileged Bridge actions. */
 require_once dirname(__DIR__) . '/lib/bridge_core.php';
+require_once dirname(__DIR__) . '/lib/oauth_guard.php';
 header('Cache-Control: no-store');
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
@@ -49,7 +50,14 @@ switch ($request['method']) {
         ]]];
         break;
     case 'tools/call':
-        if (($params['name'] ?? null) !== 'bridge_info') mcp_error($id, -32602, 'Unknown tool');
+        if (($params['name'] ?? null) !== 'bridge_info') {
+            // Fail closed: private tools remain unavailable until a trusted
+            // authorization server and per-project permissions are wired up.
+            // Authenticate before any future private operation. No private
+            // tools are registered or enabled by this patch.
+            bridge_require_oauth();
+            mcp_error($id, -32602, 'Unknown tool');
+        }
         $args = $params['arguments'] ?? [];
         if (!is_array($args) || count($args) !== 0) mcp_error($id, -32602, 'bridge_info accepts no arguments');
         $result = ['content'=>[['type'=>'text','text'=>bridge_core_public_info()]]];

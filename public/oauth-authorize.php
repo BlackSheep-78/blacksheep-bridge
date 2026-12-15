@@ -1,0 +1,142 @@
+<?php
+declare(strict_types=1);
+/**
+ * Development-only Bridge OAuth authorization endpoint.
+ * Google OIDC authenticates the user; Bridge issues its own one-time PKCE code.
+ * Requires HTTPS, PHP sessions, curl, and env configuration documented below.
+ */
+require_once dirname(__DIR__) . '/lib/oauth_store.php';
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+function fail_auth(int $status, string $message): never {
+    http_response_code($status);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo $message;
+    exit;
+}
+function required_env(string $name): string {
+    $value = getenv($name);
+    if (!$value) throw new RuntimeException("Missing configuration: $name");
+    return $value;
+}
+function oauth_post(string $url, array $params): array {
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($params),
+        CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
+    ]);
+    $body = curl_exec($ch);
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if (!is_string($body) || $status !== 200) throw new RuntimeException('Google token request failed');
+    $data = json_decode($body, true);
+    if (!is_array($data)) throw new RuntimeException('Invalid Google token response');
+    return $data;
+}
+function google_identity(string $accessToken): array {
+    $ch = curl_init('https://openidconnect.googleapis.com/v1/userinfo');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $accessToken],
+    ]);
+    $body = curl_exec($ch);
+    $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if (!is_string($body) || $status !== 200) throw new RuntimeException('Google identity request failed');
+    $data = json_decode($body, true);
+    if (!is_array($data) || empty($data['sub']) || ($data['email_verified'] ?? false) !== true) {
+        throw new RuntimeException('Google identity not verified');
+    }
+    return $data;
+}
+try {
+    if (($_SERVER['HTTPS'] ?? '') !== 'on') {
+        fail_auth(400, 'HTTPS required');
+    }
+    $googleClient = required_env('BRIDGE_GOOGLE_CLIENT_ID');
+    $googleSecret = required_env('BRIDGE_GOOGLE_CLIENT_SECRET');
+    $callback = required_env('BRIDGE_GOOGLE_CALLBACK_URL');
+    // The callback must point to this same authorization handler.
+    // Never use an untrusted Host header to construct this URL.
+    $allowedClient = required_env('BRIDGE_OAUTH_CLIENT_ID');
+    $allowedEmail = strtolower(required_env('BRIDGE_OAUTH_ALLOWED_EMAIL'));
+    if (!filter_var($callback, FILTER_VALIDATE_URL) || parse_url($callback, PHP_URL_SCHEME) !== 'https' || parse_url($callback, PHP_URL_QUERY) !== null || parse_url($callback, PHP_URL_FRAGMENT) !== null) {
+        throw new RuntimeException('Invalid Google callback URL');
+    }
+    session_name('bridge_oauth');
+    session_set_cookie_params(['secure' => true, 'httponly' => true, 'samesite' => 'Lax', 'path' => '/']);
+    session_start();
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['code'], $_GET['state'])) {
+        $pending = $_SESSION['google_pending'] ?? null;
+        unset($_SESSION['google_pending']);
+        if (!is_array($pending) || !is_string($_GET['state']) ||
+            !hash_equals($pending['google_state'], $_GET['state']) ||
+            ($pending['created'] + 600 < time())) fail_auth(400, 'Invalid or expired login state');
+        $tokens = oauth_post('https://oauth2.googleapis.com/token', [
+            'grant_type' => 'authorization_code', 'code' => $_GET['code'],
+            'client_id' => $googleClient, 'client_secret' => $googleSecret,
+            'redirect_uri' => $callback,
+        ]);
+        if (empty($tokens['access_token'])) throw new RuntimeException('Missing Google access token');
+        $identity = google_identity($tokens['access_token']);
+        if (strtolower($identity['email'] ?? '') !== $allowedEmail) fail_auth(403, 'Account not authorized');
+        $_SESSION['bridge_consent'] = [
+            'client' => $pending['client'], 'redirect' => $pending['redirect'],
+            'challenge' => $pending['challenge'], 'state' => $pending['state'],
+            'subject' => $identity['sub'], 'csrf' => bin2hex(random_bytes(24)),
+            'created' => time(),
+        ];
+        header('Location: ' . $callback . '?consent=1', true, 303);
+        exit;
+    }
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'approve') {
+        $pending = $_SESSION['bridge_consent'] ?? null;
+        unset($_SESSION['bridge_consent']);
+        if (!is_array($pending) || !isset($_POST['csrf']) || !is_string($_POST['csrf']) ||
+            !hash_equals($pending['csrf'], $_POST['csrf']) || $pending['created'] + 600 < time()) {
+            fail_auth(400, 'Invalid consent');
+        }
+        $code = bridge_oauth_issue_code(bridge_oauth_db(), $pending['client'],
+            $pending['redirect'], $pending['challenge'], $pending['subject']);
+        $separator = str_contains($pending['redirect'], '?') ? '&' : '?';
+        header('Location: ' . $pending['redirect'] . $separator .
+            http_build_query(['code' => $code, 'state' => $pending['state']]), true, 303);
+        exit;
+    }
+    if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && isset($_GET['consent'])) {
+        $pending = $_SESSION['bridge_consent'] ?? null;
+        if (!is_array($pending) || $pending['created'] + 600 < time()) fail_auth(400, 'Consent expired');
+        header('Content-Type: text/html; charset=utf-8');
+        $csrf = htmlspecialchars($pending['csrf'], ENT_QUOTES, 'UTF-8');
+        echo '<!doctype html><html lang="en"><meta charset="utf-8"><title>Authorize Bridge</title>'.
+            '<h1>Authorize Black Sheep Bridge</h1><p>Allow the configured ChatGPT client to access Bridge tools as your account?</p>'.
+            '<form method="post"><input type="hidden" name="action" value="approve">'.
+            '<input type="hidden" name="csrf" value="'.$csrf.'"><button type="submit">Allow access</button></form></html>';
+        exit;
+    }
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') fail_auth(405, 'Method not allowed');
+    foreach (['response_type', 'client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state'] as $key) {
+        if (!isset($_GET[$key]) || !is_string($_GET[$key])) fail_auth(400, 'Missing OAuth parameter');
+    }
+    if ($_GET['response_type'] !== 'code' || $_GET['client_id'] !== $allowedClient ||
+        $_GET['code_challenge_method'] !== 'S256' ||
+        !bridge_oauth_validate_redirect($_GET['redirect_uri']) ||
+        !preg_match('/^[A-Za-z0-9_-]{43}$/D', $_GET['code_challenge']) ||
+        strlen($_GET['state']) < 8 || strlen($_GET['state']) > 512) fail_auth(400, 'Invalid OAuth request');
+    $googleState = bridge_oauth_random_token();
+    $_SESSION['google_pending'] = [
+        'google_state' => $googleState, 'created' => time(),
+        'client' => $_GET['client_id'], 'redirect' => $_GET['redirect_uri'],
+        'challenge' => $_GET['code_challenge'], 'state' => $_GET['state'],
+    ];
+    session_write_close();
+    header('Location: https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
+        'response_type' => 'code', 'client_id' => $googleClient,
+        'redirect_uri' => $callback, 'scope' => 'openid email',
+        'state' => $googleState, 'prompt' => 'select_account',
+    ]), true, 302);
+} catch (Throwable $e) {
+    error_log('Bridge authorization failed: ' . get_class($e));
+    fail_auth(503, 'Authorization temporarily unavailable');
+}
