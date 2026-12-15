@@ -25,13 +25,14 @@ API_PATH=${INSTANCE_VALUES[1]}
 API_HOST=${INSTANCE_VALUES[2]}
 SECRETS_ROOT=${INSTANCE_VALUES[3]}
 SERVICE="blacksheep-bridge-$ENVIRONMENT"
-for f in public/index.php templates/response.php services/diagnostic_service.py services/file_access.py deploy/blacksheep-bridge.service; do
+for f in public/index.php public/mcp.php templates/response.php services/diagnostic_service.py services/file_access.py deploy/blacksheep-bridge.service; do
   [[ -f "$SOURCE/$f" && ! -L "$SOURCE/$f" ]] || { echo "Missing or unexpected file: $f"; exit 1; }
 done
 [[ ! -L "$SOURCE/var" ]]
 [[ "$SECRETS_ROOT" =~ ^/[a-zA-Z0-9_/-]+$ && ! -L "$SECRETS_ROOT" && ! -L "$SECRETS_ROOT/blacksheep-bridge" ]]
 export BLACKSHEEP_SECRETS_ROOT="$SECRETS_ROOT"
 php -l "$SOURCE/public/index.php"
+php -l "$SOURCE/public/mcp.php"
 php -l "$SOURCE/templates/response.php"
 python3 - "$SOURCE/services/diagnostic_service.py" <<'PY'
 import ast,sys
@@ -78,6 +79,7 @@ cat > "$CONF" <<APACHE
     ServerName $API_HOST
     DocumentRoot "$SOURCE/public"
     DirectoryIndex index.php
+    Alias "/mcp" "$SOURCE/public/mcp.php"
     <Directory "$SOURCE/public">
         SetEnv BLACKSHEEP_SECRETS_ROOT "$SECRETS_ROOT"
         Require all granted
@@ -90,6 +92,7 @@ else
 cat > "$CONF" <<APACHE
 # Managed by blacksheep-bridge/install-bridge.sh. Only the API entry point is public.
 AliasMatch "^$API_PATH$" "$SOURCE/public/index.php"
+AliasMatch "^${API_PATH%/}/mcp$" "$SOURCE/public/mcp.php"
 <Directory "$SOURCE/public">
     SetEnv BLACKSHEEP_SECRETS_ROOT "$SECRETS_ROOT"
     Require all granted
