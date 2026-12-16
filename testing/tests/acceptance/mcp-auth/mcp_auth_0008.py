@@ -1,35 +1,24 @@
-"""MCP-AUTH-0008: Read-only inventory of DEV OAuth configuration sources."""
-import os
-import re
+"""MCP-AUTH-0008: Read-only inventory of the DEV OAuth configuration."""
 import unittest
-from pathlib import Path
+from mcp_auth_0007 import CONFIG, KEYS, read_config
+
 
 class Test(unittest.TestCase):
-    url = ""
+    url = ''
+
     def test_check(self):
-        names = ("BRIDGE_OAUTH_CLIENT_ID", "BRIDGE_OAUTH_TEST_REDIRECT_URI")
-        for name in names:
-            print("ENV {}: {}".format(name, "PRESENT" if os.environ.get(name, "").strip() else "MISSING"))
-        # Inspect only explicitly scoped DEV files. Never print values or secrets.
-        candidates = (
-            Path("/srv/dev/blacksheep-bridge/.env"),
-            Path("/srv/dev/blacksheep-bridge/.env.dev"),
-            Path("/srv/dev/blacksheep-bridge/config/oauth.json"),
-            Path("/srv/dev/blacksheep-bridge/config/oauth.php"),
-            Path("/srv/apps/bridge/dev/.env"),
-            Path("/srv/apps/bridge/dev/app/.env"),
-        )
-        for path in candidates:
-            if not path.is_file():
-                continue
-            print("DEV config file found:", path)
-            try:
-                data = path.read_text(encoding="utf-8", errors="replace")
-            except (OSError, UnicodeError):
-                print("  Not readable (no contents shown)")
-                continue
-            for name in names:
-                found = bool(re.search(r"(?<![A-Z0-9_])" + re.escape(name) + r"\b", data))
-                print("  {}: {}".format(name, "KEY PRESENT" if found else "KEY ABSENT"))
-        print("Diagnostic only: a key's presence does not prove the OAuth client is registered.")
-        print("Next: locate/verify DEV OAuth client registration and approved redirect URI; set test environment securely.")
+        print('DEV OAuth configuration source:', CONFIG)
+        try:
+            values = read_config(CONFIG)
+        except (OSError, ValueError) as exc:
+            self.fail('Cannot read DEV OAuth configuration: ' + type(exc).__name__)
+        for key in KEYS:
+            present = bool(values.get(key, '').strip())
+            print('{}: {}'.format(key, 'PRESENT' if present else 'MISSING'))
+            self.assertTrue(present, 'Missing DEV configuration directive: ' + key)
+        print('DEV configuration inventory complete; no shell exports required.')
+        print('Diagnostic only: full OAuth login and token exchange are not verified.')
+
+
+if __name__ == '__main__':
+    unittest.main()
