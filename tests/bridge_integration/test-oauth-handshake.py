@@ -9,8 +9,8 @@ import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getp
 from pathlib import Path
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.6.2"
-SCRIPT_BUILD = "2026-12-16-safe-denial-details"
+SCRIPT_VERSION = "1.6.3"
+SCRIPT_BUILD = "2026-12-16-allowed-email-source-locator"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -97,6 +97,28 @@ def inspect_server():
     for (domain,local),count in sorted(match_states.items()):
         print("  domain_match:",domain,"| localpart_match:",local,"| entries:",count)
     if not match_states: print("  none found")
+    print("[INSPECT 09] Allowed-email configuration source candidates (values hidden):")
+    search_roots=[Path("/etc/apache2"),Path("/etc/systemd/system"),
+                  Path("/srv/dev/blacksheep-bridge")]
+    candidates=[]
+    for folder in search_roots:
+        if not folder.is_dir(): continue
+        for root,dirs,files in os.walk(folder):
+            dirs[:]=[d for d in dirs if d not in (".git","node_modules","venv",".venv","vendor","__pycache__","secrets")]
+            for name in files:
+                f=Path(root)/name
+                try:
+                    if f.stat().st_size>1_000_000 or f.is_symlink(): continue
+                    content=f.read_text(encoding="utf-8",errors="replace")
+                    if "BRIDGE_OAUTH_ALLOWED_EMAIL" in content:
+                        candidates.append(str(f))
+                except (OSError,UnicodeError): continue
+    if candidates:
+        for path in sorted(set(candidates))[:20]:
+            print("  candidate file:",path,"(contents suppressed)")
+    else:
+        print("  no source found in inspected directories; Apache runtime may inject it elsewhere")
+    print("  NOTE: file references do not prove which value Apache PHP uses.")
     print("INSPECTION COMPLETE. No server settings or files were changed.")
     return 0
 
