@@ -4,9 +4,9 @@
   "description": "Human-readable inventory of executable tests, extracted from the existing Python source files. Purpose summaries without docstrings are provisional.",
   "source_of_truth": true,
   "counts": {
-    "acceptance": 57,
+    "acceptance": 58,
     "verification": 55,
-    "total": 112
+    "total": 113
   },
   "tests": [
     {
@@ -1239,6 +1239,17 @@
       "source_class": "Test",
       "source_method": "test_check",
       "file": "tests/acceptance/mcp-auth/mcp_auth_0007.py",
+      "enabled": true
+    },
+    {
+      "id": "MCP-AUTH-0008",
+      "name": "Inspect DEV OAuth configuration sources",
+      "purpose": "Read-only check of DEV OAuth test environment and known DEV configuration files; report key presence without exposing values.",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0008.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0008.py",
       "enabled": true
     }
   ]

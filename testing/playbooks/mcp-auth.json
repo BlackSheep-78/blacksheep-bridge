@@ -9,7 +9,8 @@
       "MCP-AUTH-0004",
       "MCP-AUTH-0005",
       "MCP-AUTH-0006",
-      "MCP-AUTH-0007"
+      "MCP-AUTH-0007",
+      "MCP-AUTH-0008"
     ]
   },
   "host": "dev",
@@ -32,7 +33,14 @@
     "MCP-AUTH-0007": {
       "branches": {
         "PASS": null,
-        "FAIL": null
+        "FAIL": "MCP-AUTH-0008"
+      }
+    },
+    "MCP-AUTH-0008": {
+      "branches": {
+        "PASS": null,
+        "FAIL": null,
+        "SKIP": null
       }
     }
   }
