@@ -15,8 +15,43 @@
   },
   "host": "dev",
   "mode": "tree",
-  "start": "MCP-AUTH-0006",
+  "start": "MCP-AUTH-0001",
   "nodes": {
+    "MCP-AUTH-0001": {
+      "branches": {
+        "PASS": "MCP-AUTH-0002",
+        "FAIL": null,
+        "SKIP": null
+      }
+    },
+    "MCP-AUTH-0002": {
+      "branches": {
+        "PASS": "MCP-AUTH-0003",
+        "FAIL": null,
+        "SKIP": null
+      }
+    },
+    "MCP-AUTH-0003": {
+      "branches": {
+        "PASS": "MCP-AUTH-0004",
+        "FAIL": null,
+        "SKIP": null
+      }
+    },
+    "MCP-AUTH-0004": {
+      "branches": {
+        "PASS": "MCP-AUTH-0005",
+        "FAIL": null,
+        "SKIP": null
+      }
+    },
+    "MCP-AUTH-0005": {
+      "branches": {
+        "PASS": "MCP-AUTH-0006",
+        "FAIL": null,
+        "SKIP": null
+      }
+    },
     "MCP-AUTH-0006": {
       "outcome_rules": [
         {
