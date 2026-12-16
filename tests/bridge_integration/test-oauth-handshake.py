@@ -5,12 +5,12 @@ Interactive mode prints the initial authorization URL for the user to open.
 Exit 0: automated stages passed (interactive stages may be BLOCKED).
 Exit 1: at least one stage failed.
 """
-import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getpass
+import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getpass, re
 from pathlib import Path
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.6.1"
-SCRIPT_BUILD = "2026-12-16-permanent-inspection-suite"
+SCRIPT_VERSION = "1.6.2"
+SCRIPT_BUILD = "2026-12-16-safe-denial-details"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -68,7 +68,7 @@ def inspect_server():
     for file,line,name in matches[:30]:
         print("  ",file,"line",line,"directive",name,"(value suppressed)")
     logs=[Path("/var/log/apache2"),Path("/var/log/php")]
-    inspected=0; matched=0
+    inspected=0; matched=0; denial_files={}; match_states={}
     for folder in logs:
         if not folder.is_dir(): continue
         for file in folder.iterdir():
@@ -77,11 +77,26 @@ def inspect_server():
                 if file.stat().st_size>30_000_000: continue
                 with file.open("r",encoding="utf-8",errors="replace") as handle:
                     for line in handle:
-                        if "bridge_oauth_denied" in line: matched+=1
+                        if "bridge_oauth_denied" in line:
+                            matched+=1
+                            denial_files[file.name]=denial_files.get(file.name,0)+1
+                            domain=re.search(r"domain_match=(yes|no)",line)
+                            local=re.search(r"localpart_match=(yes|no)",line)
+                            state=(domain.group(1) if domain else "unknown",
+                                   local.group(1) if local else "unknown")
+                            match_states[state]=match_states.get(state,0)+1
                 inspected+=1
             except OSError: pass
     print("[INSPECT 06] Log files inspected:",inspected,
           "| denial markers:",matched,"(no log contents printed)")
+    print("[INSPECT 07] Denial log filenames and counts (no log lines):")
+    for name,count in sorted(denial_files.items()):
+        print("  ",name,"entries:",count)
+    if not denial_files: print("  none found")
+    print("[INSPECT 08] Safe identity-comparison results (no email addresses):")
+    for (domain,local),count in sorted(match_states.items()):
+        print("  domain_match:",domain,"| localpart_match:",local,"| entries:",count)
+    if not match_states: print("  none found")
     print("INSPECTION COMPLETE. No server settings or files were changed.")
     return 0
 
