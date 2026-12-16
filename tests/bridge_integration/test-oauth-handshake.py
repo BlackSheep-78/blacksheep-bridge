@@ -7,8 +7,8 @@ Exit 1: at least one stage failed.
 import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.3.1"
-SCRIPT_BUILD = "2026-12-16-stage6c-delimiter-fix"
+SCRIPT_VERSION = "1.4.0"
+SCRIPT_BUILD = "2026-12-16-stage7-authorization-preflight"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -217,25 +217,43 @@ echo json_encode($out);
                 except OSError:
                     print("[FAIL] 06c Cleanup failed: remove temporary probe from DocumentRoot immediately")
                     results.append(("FAIL","06c cleanup","Temporary file removal failed",None))
-    if not (args.client_id and args.redirect_uri):
-        print("[BLOCKED] 07 Authorization redirect: existing registered Bridge client ID and HTTPS redirect URI required")
-        results.append(("BLOCKED","07 Authorization redirect","Registered client parameters not supplied",None))
+    print("[INFO] 07 Authorization redirect subchecks")
+    client_id=args.client_id or os.environ.get("BRIDGE_OAUTH_CLIENT_ID")
+    redirect_uri=args.redirect_uri or os.environ.get("BRIDGE_OAUTH_TEST_REDIRECT_URI")
+    print("[INFO] 07a Bridge OAuth client ID:", "PROVIDED" if client_id else "MISSING")
+    print("[INFO] 07a Registered HTTPS test redirect URI:", "PROVIDED" if redirect_uri else "MISSING")
+    if not meta:
+        print("[BLOCKED] 07 Authorization redirect: authorization server metadata did not pass")
+        results.append(("BLOCKED","07 Authorization redirect","Metadata prerequisite missing",None))
+    elif not client_id or not redirect_uri:
+        print("[BLOCKED] 07 Authorization redirect: supply --client-id and --redirect-uri, or set BRIDGE_OAUTH_CLIENT_ID and BRIDGE_OAUTH_TEST_REDIRECT_URI in the test process")
+        print("[INFO] 07 The Google callback URL is NOT the Bridge client redirect URI.")
+        results.append(("BLOCKED","07 Authorization redirect","Registered Bridge client ID and redirect URI required",None))
     else:
-        uri=parse.urlsplit(args.redirect_uri)
+        uri=parse.urlsplit(redirect_uri)
         if uri.scheme!="https" or not uri.hostname or uri.username or uri.password or uri.fragment:
-            print("[FAIL] 07 Authorization redirect: invalid HTTPS redirect URI")
-            results.append(("FAIL","07 Authorization redirect","Invalid redirect URI",None))
-        elif not meta:
-            stage("07 Authorization redirect",lambda:None,False)
+            print("[FAIL] 07a Redirect URI validation: expected an HTTPS URL without credentials or fragment")
+            results.append(("FAIL","07 Authorization redirect","Invalid HTTPS redirect URI",None))
         else:
+            print("[PASS] 07a Input format: HTTPS callback and client ID supplied")
             verifier=secrets.token_urlsafe(48)
             challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-            query=parse.urlencode({"response_type":"code","client_id":args.client_id,"redirect_uri":args.redirect_uri,"code_challenge":challenge,"code_challenge_method":"S256","state":secrets.token_urlsafe(32)})
+            query=parse.urlencode({"response_type":"code","client_id":client_id,"redirect_uri":redirect_uri,"code_challenge":challenge,"code_challenge_method":"S256","state":secrets.token_urlsafe(32)})
             def authorization():
                 code,hdr,_=http(base+"/oauth/authorize?"+query)
                 loc=parse.urlsplit(hdr.get("Location",""))
-                ok=code in (302,303) and loc.scheme=="https" and loc.hostname=="accounts.google.com"
-                return ("PASS" if ok else "FAIL",f"HTTP {code}; redirect destination host={loc.hostname or 'none'}; expected accounts.google.com",True)
+                target=loc.hostname or "none"
+                print("[INFO] 07b HTTP status:",code)
+                print("[INFO] 07b Redirect host:",target)
+                print("[INFO] 07b Redirect scheme:",loc.scheme or "none")
+                print("[INFO] 07b Location header:", "PRESENT" if hdr.get("Location") else "ABSENT")
+                if code in (302,303) and loc.scheme=="https" and loc.hostname=="accounts.google.com":
+                    return ("PASS","Bridge redirects to Google authorization; browser consent remains untested",True)
+                if code==400:
+                    return ("FAIL","HTTP 400: invalid OAuth request (client ID, registered redirect URI, PKCE or request parameters)",None)
+                if code==503:
+                    return ("FAIL","HTTP 503: authorization handler configuration or runtime error; inspect server logs safely",None)
+                return ("FAIL",f"HTTP {code}; redirect host={target}; expected HTTPS accounts.google.com",None)
             stage("07 Authorization redirect",authorization)
     for n in ("08 Google user consent","09 Authorization code callback/state","10 PKCE token exchange","11 Authenticated MCP tool call"):
         print("[BLOCKED]",n+": requires browser consent and a valid one-time authorization code; no credentials are requested by this script")
