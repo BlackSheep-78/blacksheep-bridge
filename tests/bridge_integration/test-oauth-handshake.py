@@ -7,8 +7,8 @@ Exit 1: at least one stage failed.
 import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.3.0"
-SCRIPT_BUILD = "2026-12-16-stage6c-response-diagnostics"
+SCRIPT_VERSION = "1.3.1"
+SCRIPT_BUILD = "2026-12-16-stage6c-delimiter-fix"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -156,20 +156,23 @@ echo json_encode($out);
             with os.fdopen(fd,"w") as f: f.write(php)
             # curl connects to 127.0.0.1 while retaining the real hostname
             # for TLS verification and virtual-host routing.
+            print("[INFO] 06c checkpoint 1: temporary probe created")
             marker="BRIDGE_DIAG_STATUS_"+secrets.token_hex(8)
             proc=subprocess.run(
                 ["curl","--silent","--show-error","--max-time","12",
                  "--resolve",f"{host}:443:127.0.0.1",
                  "--header",f"X-Bridge-Diag: {token}",
-                 "--write-out",f"\\n{marker}:%{{http_code}}:%{{content_type}}",
+                 "--write-out",f"\n{marker}:%{{http_code}}:%{{content_type}}",
                  base+"/"+filename],
                 capture_output=True,text=True,timeout=16)
+            print("[INFO] 06c checkpoint 2: local HTTPS request completed")
             if proc.returncode:
                 print("[INFO] 06c curl exit code:",proc.returncode)
                 raise RuntimeError("Local HTTPS probe transport failure")
-            boundary="\\n"+marker+":"
+            boundary="\n"+marker+":"
             if boundary not in proc.stdout:
                 raise ValueError("Missing curl status delimiter")
+            print("[INFO] 06c checkpoint 3: curl status delimiter found")
             raw,meta=proc.stdout.rsplit(boundary,1)
             parts=meta.split(":",1)
             if len(parts)!=2:
