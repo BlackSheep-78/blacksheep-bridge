@@ -1,1 +1,62 @@
-<html lang="en" dir=ltr><meta charset=utf-8><meta name=viewport content="initial-scale=1, minimum-scale=1, width=device-width"><title>Error 401 (Bad Request)!!1</title><style nonce="UecGfjjVhREwHSNfRBPXng">*{margin:0;padding:0}html,code{font:15px/22px arial,sans-serif}html{background:#fff;color:#222;padding:15px}body{color:#222;text-align:unset;margin:7% auto 0;max-width:390px;min-height:180px;padding:30px 0 15px;}* > body{background:url(//www.google.com/images/errors/robot.png) 100% 5px no-repeat;padding-right:205px}p{margin:11px 0 22px;overflow:hidden}pre{white-space:pre-wrap;}ins{color:#777;text-decoration:none}a img{border:0}@media screen and (max-width:772px){body{background:none;margin-top:0;max-width:none;padding-right:0}}#logo{background:url(//www.google.com/images/branding/googlelogo/1x/googlelogo_color_150x54dp.png) no-repeat;margin-left:-5px}@media only screen and (min-resolution:192dpi){#logo{background:url(//www.google.com/images/branding/googlelogo/2x/googlelogo_color_150x54dp.png) no-repeat 0% 0%/100% 100%;-moz-border-image:url(//www.google.com/images/branding/googlelogo/2x/googlelogo_color_150x54dp.png) 0}}@media only screen and (-webkit-min-device-pixel-ratio:2){#logo{background:url(//www.google.com/images/branding/googlelogo/2x/googlelogo_color_150x54dp.png) no-repeat;-webkit-background-size:100% 100%}}#logo{display:inline-block;height:54px;width:150px}</style><main id="af-error-container" role="main"><a href=//www.google.com><span id=logo aria-label=Google role=img></span></a><p><b>401.</b> <ins>That’s an error.</ins><p>The server cannot process the request because it is malformed. It should not be retried. <ins>That’s all we know.</ins></main>
+<?php
+/** Minimal stateless MCP Streamable HTTP endpoint. Authentication and protocol adapter for shared Bridge core. */
+require_once dirname(__DIR__) . '/lib/bridge_core.php';
+require_once dirname(__DIR__) . '/lib/oauth_guard.php';
+header('Cache-Control: no-store');
+header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+function mcp_error($id, $code, $message, $http = 200) {
+    http_response_code($http);
+    echo json_encode(['jsonrpc'=>'2.0','id'=>$id,'error'=>['code'=>$code,'message'=>$message]], JSON_UNESCAPED_SLASHES);
+    exit;
+}
+$method = $_SERVER['REQUEST_METHOD'] ?? '';
+if ($method !== 'POST') {
+    header('Allow: POST');
+    mcp_error(null, -32600, 'POST required', 405);
+}
+if (stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') !== 0) {
+    mcp_error(null, -32600, 'Content-Type must be application/json', 415);
+}
+$raw = file_get_contents('php://input', false, null, 0, 65537);
+if ($raw === false || strlen($raw) > 65536) mcp_error(null, -32600, 'Request too large', 413);
+$request = json_decode($raw, true);
+if (!is_array($request) || array_is_list($request) || ($request['jsonrpc'] ?? null) !== '2.0' || !is_string($request['method'] ?? null)) {
+    mcp_error(null, -32600, 'Invalid JSON-RPC request', 400);
+}
+$id = $request['id'] ?? null;
+if (!array_key_exists('id', $request)) {
+    // MCP notifications are one-way and must not receive JSON-RPC responses.
+    http_response_code(202);
+    exit;
+}
+if (!is_int($id) && !is_string($id)) mcp_error(null, -32600, 'Invalid request id', 400);
+$params = $request['params'] ?? [];
+if (!is_array($params)) mcp_error($id, -32602, 'Invalid params');
+$protocol = '2025-03-26';
+switch ($request['method']) {
+    case 'initialize':
+        $result = ['protocolVersion'=>$protocol, 'capabilities'=>['tools'=>['listChanged'=>false]],
+            'serverInfo'=>['name'=>'blacksheep-bridge-mcp','version'=>'0.1.0']];
+        break;
+    case 'ping':
+        $result = (object)[];
+        break;
+    case 'tools/list':
+        $result = ['tools'=>bridge_core_mcp_tools(dirname(__DIR__))];
+        break;
+    case 'tools/call':
+        $name = $params['name'] ?? null;
+        if (!is_string($name)) mcp_error($id,-32602,'Invalid tool name');
+        if ($name !== 'bridge_info') bridge_require_oauth();
+        $args = $params['arguments'] ?? [];
+        if (!is_array($args) || ($args !== [] && array_is_list($args))) mcp_error($id,-32602,'Invalid tool arguments');
+        $reply = bridge_core_mcp_call(dirname(__DIR__),$name,$args);
+        if (isset($reply['error'])) mcp_error($id,-32602,$reply['error']);
+        $result = ['content'=>[['type'=>'text','text'=>$reply['text']]]];
+        if (!empty($reply['isError'])) $result['isError']=true;
+        break;
+    default:
+        mcp_error($id, -32601, 'Method not found');
+}
+echo json_encode(['jsonrpc'=>'2.0','id'=>$id,'result'=>$result], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
