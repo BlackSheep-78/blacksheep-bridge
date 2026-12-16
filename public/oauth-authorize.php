@@ -80,7 +80,20 @@ try {
         ]);
         if (empty($tokens['access_token'])) throw new RuntimeException('Missing Google access token');
         $identity = google_identity($tokens['access_token']);
-        if (strtolower($identity['email'] ?? '') !== $allowedEmail) fail_auth(403, 'Account not authorized');
+        $actualEmail = strtolower(trim((string)($identity['email'] ?? '')));
+        $expectedEmail = strtolower(trim($allowedEmail));
+        if ($actualEmail !== $expectedEmail) {
+            $actualParts = explode('@', $actualEmail, 2);
+            $expectedParts = explode('@', $expectedEmail, 2);
+            $domainMatch = count($actualParts) === 2 && count($expectedParts) === 2
+                && hash_equals($expectedParts[1], $actualParts[1]);
+            $localMatch = count($actualParts) === 2 && count($expectedParts) === 2
+                && hash_equals($expectedParts[0], $actualParts[0]);
+            error_log('bridge_oauth_denied reason=account_mismatch domain_match='
+                . ($domainMatch ? 'yes' : 'no') . ' localpart_match='
+                . ($localMatch ? 'yes' : 'no'));
+            fail_auth(403, 'Account not authorized');
+        }
         $_SESSION['bridge_consent'] = [
             'client' => $pending['client'], 'redirect' => $pending['redirect'],
             'challenge' => $pending['challenge'], 'state' => $pending['state'],
