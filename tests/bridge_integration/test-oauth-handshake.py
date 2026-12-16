@@ -9,8 +9,8 @@ import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getp
 from pathlib import Path
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.6.4"
-SCRIPT_BUILD = "2026-12-16-runtime-email-compare"
+SCRIPT_VERSION = "1.6.5"
+SCRIPT_BUILD = "2026-12-16-runtime-source-discovery"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -119,6 +119,39 @@ def inspect_server():
     else:
         print("  no source found in inspected directories; Apache runtime may inject it elsewhere")
     print("  NOTE: file references do not prove which value Apache PHP uses.")
+    print("[INSPECT 11] Extended configuration-source discovery (values suppressed):")
+    roots=[Path("/etc/php"),Path("/etc/default"),Path("/etc/environment"),
+           Path("/etc/apache2"),Path("/etc/systemd"),Path("/var/config"),
+           Path("/srv/secrets"),Path("/srv/dev/secrets"),Path("/srv/apps")]
+    hits=[]
+    scanned=0
+    for target in roots:
+        if not target.exists(): continue
+        if target.is_file(): candidates=[target]
+        else:
+            candidates=[]
+            for directory,dirs,files in os.walk(target):
+                dirs[:]=[d for d in dirs if d not in (".git","node_modules","vendor","__pycache__")]
+                for name in files: candidates.append(Path(directory)/name)
+        for f in candidates:
+            try:
+                if f.is_symlink() or not f.is_file() or f.stat().st_size>1_000_000: continue
+                scanned+=1
+                data=f.read_text(encoding="utf-8",errors="replace")
+                if "BRIDGE_OAUTH_ALLOWED_EMAIL" in data:
+                    # Never print secret-file names or values.
+                    location="apache" if "/apache2/" in str(f) else (
+                        "php" if "/php/" in str(f) else (
+                        "systemd" if "/systemd/" in str(f) else (
+                        "secrets/config" if "/secrets" in str(f) or "/var/config/" in str(f) else "other")))
+                    hits.append(location)
+            except (OSError,UnicodeError): pass
+    from collections import Counter
+    print("  files scanned:",scanned)
+    for category,count in sorted(Counter(hits).items()):
+        print("  matching source category:",category,"files:",count)
+    if not hits: print("  no source found in extended scan")
+    print("  NOTE: This does not reveal which source the running PHP process loaded.")
     print("INSPECTION COMPLETE. No server settings or files were changed.")
     return 0
 
