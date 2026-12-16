@@ -7,6 +7,8 @@ Exit 1: at least one stage failed.
 import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess
 from urllib import request, parse, error
 
+SCRIPT_VERSION = "1.3.0"
+SCRIPT_BUILD = "2026-12-16-stage6c-response-diagnostics"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -37,6 +39,7 @@ def main():
     if parse.urlsplit(base).scheme!="https": ap.error("--base must use HTTPS")
     results=[]
     print("BLACK SHEEP BRIDGE | VERBOSE OAUTH HANDSHAKE DIAGNOSTIC")
+    print(f"SCRIPT VERSION: {SCRIPT_VERSION} | BUILD: {SCRIPT_BUILD}")
     print("Target:",parse.urlsplit(base).hostname,"| mode: read-only | secrets: suppressed")
     def stage(name, fn, dependency=True):
         t=time.monotonic()
