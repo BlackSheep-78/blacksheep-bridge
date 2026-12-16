@@ -17,7 +17,7 @@ def plan(available, enabled, host, source, secrets):
         if not re.fullmatch(r'/[A-Za-z0-9_/-]+', str(path)):
             raise ValueError('Invalid source or secrets path')
     matches = []
-    roots = {Path(available).resolve(), (Path(available).parent / 'conf-available').resolve()}
+    roots = {Path(available).resolve(), (Path(available).parent / 'conf-available').resolve(), Path(enabled).resolve()}
     seen = set()
     for active in Path(enabled).glob('*.conf'):
         if not active.exists():
@@ -77,12 +77,13 @@ def apply_plan(target, old, new, backup):
     target.write_text(new)
 
 
-def restore_backup(backup, allowed_root=Path('/etc/apache2/sites-available')):
+def restore_backup(backup, allowed_root=Path('/etc/apache2/sites-available'), allowed_enabled=None):
     backup = Path(backup)
     marker = backup / 'tls-target.json'
     if marker.exists():
         target = Path(json.loads(marker.read_text())['path'])
-        roots = {allowed_root.resolve(), (allowed_root.parent / 'conf-available').resolve()}
+        enabled = Path(allowed_enabled) if allowed_enabled is not None else allowed_root.parent / 'sites-enabled'
+        roots = {allowed_root.resolve(), (allowed_root.parent / 'conf-available').resolve(), enabled.resolve()}
         if target.is_symlink() or target.parent.resolve() not in roots:
             raise ValueError('Unexpected TLS restore target')
         target.write_bytes((backup / 'tls-original.conf').read_bytes())

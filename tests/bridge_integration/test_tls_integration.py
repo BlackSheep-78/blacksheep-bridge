@@ -68,6 +68,21 @@ class TLSIntegration(unittest.TestCase):
         tls.restore_backup(backup, self.available)
         self.assertEqual(target.read_text(), old)
 
+    def test_regular_file_directly_in_sites_enabled(self):
+        target = self.enabled / 'direct-dev-tls.conf'
+        (self.enabled / self.path.name).unlink()
+        self.path.unlink()
+        target.write_text(self.live + self.dev)
+        selected, old, new = self.plan()
+        self.assertEqual(selected, target)
+        self.assertTrue(new.startswith(self.live))
+        backup = Path(self.tmp.name) / 'backup'
+        backup.mkdir()
+        tls.apply_plan(selected, old, new, backup)
+        self.assertEqual(target.read_text(), new)
+        tls.restore_backup(backup, self.available, self.enabled)
+        self.assertEqual(target.read_text(), old)
+
     def test_enabled_link_outside_configuration_roots_rejected(self):
         target = Path(self.tmp.name) / 'outside.conf'
         target.write_text(self.dev)
