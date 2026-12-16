@@ -49,7 +49,7 @@ function bridge_require_oauth(): array {
 }
 function bridge_oauth_deny(): never {
     http_response_code(401);
-    header('WWW-Authenticate: Bearer error="invalid_token"');
+    header('WWW-Authenticate: Bearer resource_metadata="https://dev.bridge.blacksheep-node-c04fe.com/.well-known/oauth-protected-resource", error="invalid_token"');
     header('Content-Type: application/json');
     echo json_encode(['error' => 'invalid_token']);
     exit;
