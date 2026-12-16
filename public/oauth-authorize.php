@@ -80,9 +80,29 @@ try {
         ]);
         if (empty($tokens['access_token'])) throw new RuntimeException('Missing Google access token');
         $identity = google_identity($tokens['access_token']);
-        $actualEmail = strtolower(trim((string)($identity['email'] ?? '')));
-        $expectedEmail = strtolower(trim($allowedEmail));
-        if ($actualEmail !== $expectedEmail) {
+        // DEV diagnostic: compare the actual values used for authorization.
+        // Never expose these addresses in the HTTP response or public web logs.
+        $googleEmailRaw = (string)($identity['email'] ?? '');
+        $apacheEmailRaw = $allowedEmail;
+        $actualEmail = strtolower(trim($googleEmailRaw));
+        $expectedEmail = strtolower(trim($apacheEmailRaw));
+        $emailsMatch = hash_equals($expectedEmail, $actualEmail);
+        $diagnosticEnabled = getenv('BRIDGE_OAUTH_EMAIL_DIAGNOSTIC') === '1';
+        if ($diagnosticEnabled) {
+            $logPath = '/var/log/blacksheep-bridge/oauth-email-comparison.log';
+            $line = gmdate('c') . ' google_email=' . json_encode($googleEmailRaw)
+                . ' apache_email=' . json_encode($apacheEmailRaw)
+                . ' normalized_google=' . json_encode($actualEmail)
+                . ' normalized_apache=' . json_encode($expectedEmail)
+                . ' comparison=' . ($emailsMatch ? 'EQUAL' : 'NOT_EQUAL') . PHP_EOL;
+            // Only write to a pre-created, private, Apache-writable log.
+            if (is_file($logPath) && is_writable($logPath)) {
+                file_put_contents($logPath, $line, FILE_APPEND | LOCK_EX);
+            } else {
+                error_log('bridge_oauth_email_diagnostic_unavailable');
+            }
+        }
+        if (!$emailsMatch) {
             $actualParts = explode('@', $actualEmail, 2);
             $expectedParts = explode('@', $expectedEmail, 2);
             $domainMatch = count($actualParts) === 2 && count($expectedParts) === 2
