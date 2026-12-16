@@ -29,7 +29,9 @@ def main():
     ap.add_argument("--base",default=DEFAULT_BASE)
     ap.add_argument("--client-id",help="Existing registered Bridge OAuth client ID (not Google client ID)")
     ap.add_argument("--redirect-uri",help="Existing registered HTTPS redirect URI")
-    ap.add_argument("--check-local-env",action="store_true",help="Check this process's environment only; not Apache's environment")
+    ap.add_argument("--check-local-env",action="store_true",help="Legacy option; CLI environment is always checked")
+    ap.add_argument("--probe-docroot",default="/srv/dev/blacksheep-bridge/public",help="Apache DocumentRoot for the DEV virtual host")
+    ap.add_argument("--no-runtime-probe",action="store_true",help="Skip temporary Apache/PHP probe")
     args=ap.parse_args()
     base=args.base.rstrip("/")
     if parse.urlsplit(base).scheme!="https": ap.error("--base must use HTTPS")
@@ -112,8 +114,79 @@ def main():
             print("[INFO] 06b Apache config reference",key,":","FOUND" if key in found else "NOT FOUND")
         print("[INFO] 06b scanned",len(config_files),"files; unreadable",unreadable,
               "| a reference is NOT proof the variable reaches PHP.")
-    print("[BLOCKED] 06c Apache/PHP runtime env: needs a safe, temporary server-side PHP probe; CLI and static config cannot verify it")
-    results.append(("BLOCKED","06c Apache/PHP runtime env","Web-request runtime not inspected",None))
+    # Stage 06c: create an unguessable temporary PHP file in the selected
+    # document root, invoke it only over the local loopback interface, and
+    # remove it in finally. PHP itself rejects non-loopback callers.
+    # The response includes setting names and booleans ONLY.
+    if args.no_runtime_probe:
+        print("[BLOCKED] 06c Apache/PHP runtime env: explicitly disabled")
+        results.append(("BLOCKED","06c Apache/PHP runtime env","Disabled by flag",None))
+    else:
+        host=parse.urlsplit(base).hostname
+        docroot=os.path.realpath(args.probe_docroot)
+        filename=".bridge-oauth-diag-"+secrets.token_hex(20)+".php"
+        path=os.path.join(docroot,filename)
+        token=secrets.token_hex(32)
+        php = """<?php
+header('Cache-Control: no-store');
+header('Content-Type: application/json');
+if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1','::1'], true)
+    || !hash_equals('__TOKEN__', $_SERVER['HTTP_X_BRIDGE_DIAG'] ?? '')) {
+    http_response_code(404); exit;
+}
+$names = ['BRIDGE_GOOGLE_CLIENT_ID','BRIDGE_GOOGLE_CLIENT_SECRET',
+          'BRIDGE_GOOGLE_CALLBACK_URL','BRIDGE_OAUTH_CLIENT_ID',
+          'BRIDGE_OAUTH_ALLOWED_EMAIL'];
+$out = [];
+foreach ($names as $n) {
+    $v = getenv($n);
+    $out[$n] = ($v !== false && $v !== '');
+}
+echo json_encode($out);
+""".replace("__TOKEN__",token)
+        created=False
+        try:
+            if not os.path.isdir(docroot):
+                raise FileNotFoundError("DocumentRoot not found")
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644)
+            created=True
+            with os.fdopen(fd,"w") as f: f.write(php)
+            # curl connects to 127.0.0.1 while retaining the real hostname
+            # for TLS verification and virtual-host routing.
+            proc=subprocess.run(
+                ["curl","--silent","--show-error","--max-time","12",
+                 "--resolve",f"{host}:443:127.0.0.1",
+                 "--header",f"X-Bridge-Diag: {token}",
+                 "--write-out","\\n%{http_code}",
+                 base+"/"+filename],
+                capture_output=True,text=True,timeout=16)
+            if proc.returncode:
+                raise RuntimeError("Local HTTPS probe failed")
+            raw,code=proc.stdout.rsplit("\\n",1)
+            if code!="200":
+                raise RuntimeError("Local HTTPS probe returned non-200 status")
+            data=json.loads(raw)
+            if not isinstance(data,dict) or set(data)!=set(names) or any(type(v) is not bool for v in data.values()):
+                raise ValueError("Unexpected PHP probe response")
+            for key in names:
+                print("[INFO] 06c Apache/PHP runtime",key,":","SET" if data[key] else "MISSING")
+            missing=sum(not data[key] for key in names)
+            detail=f"Apache PHP confirmed: {len(names)-missing} SET, {missing} MISSING"
+            print("[PASS] 06c Apache/PHP runtime:",detail)
+            results.append(("PASS","06c Apache/PHP runtime env",detail,None))
+        except Exception as exc:
+            # Do not print exception messages: they may contain private paths.
+            print("[BLOCKED] 06c Apache/PHP runtime:",type(exc).__name__,
+                  "(check DocumentRoot, permissions, local HTTPS and PHP execution)")
+            results.append(("BLOCKED","06c Apache/PHP runtime env",type(exc).__name__,None))
+        finally:
+            if created:
+                try:
+                    os.unlink(path)
+                    print("[INFO] 06c Temporary PHP probe removed")
+                except OSError:
+                    print("[FAIL] 06c Cleanup failed: remove temporary probe from DocumentRoot immediately")
+                    results.append(("FAIL","06c cleanup","Temporary file removal failed",None))
     if not (args.client_id and args.redirect_uri):
         print("[BLOCKED] 07 Authorization redirect: existing registered Bridge client ID and HTTPS redirect URI required")
         results.append(("BLOCKED","07 Authorization redirect","Registered client parameters not supplied",None))
