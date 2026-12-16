@@ -6,9 +6,10 @@ Exit 0: automated stages passed (interactive stages may be BLOCKED).
 Exit 1: at least one stage failed.
 """
 import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getpass
+from pathlib import Path
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.6.0"
+SCRIPT_VERSION = "1.6.1"
 SCRIPT_BUILD = "2026-12-16-permanent-inspection-suite"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
