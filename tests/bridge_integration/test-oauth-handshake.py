@@ -9,8 +9,8 @@ import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getp
 from pathlib import Path
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.6.3"
-SCRIPT_BUILD = "2026-12-16-allowed-email-source-locator"
+SCRIPT_VERSION = "1.6.4"
+SCRIPT_BUILD = "2026-12-16-runtime-email-compare"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -122,6 +122,62 @@ def inspect_server():
     print("INSPECTION COMPLETE. No server settings or files were changed.")
     return 0
 
+def inspect_runtime_email(base, docroot):
+    """Compare user-entered expected email to Apache PHP runtime, without printing either."""
+    expected=getpass.getpass("Expected authorized Google email (hidden): ").strip().lower()
+    if not expected or "@" not in expected or expected.count("@")!=1:
+        print("[INSPECT 10] Invalid or missing email; no probe created.")
+        return 1
+    host=parse.urlsplit(base).hostname
+    root=Path(docroot)
+    if not host or not root.is_dir():
+        print("[INSPECT 10] DEV hostname or document root unavailable.")
+        return 1
+    token=secrets.token_hex(32)
+    name=".bridge-email-check-"+secrets.token_hex(16)+".php"
+    path=root/name
+    # Only a salted digest of the entered email is embedded in the short-lived probe.
+    salt=secrets.token_hex(16)
+    digest=hashlib.sha256((salt+expected).encode()).hexdigest()
+    php="""<?php
+header('Cache-Control: no-store');
+header('Content-Type: application/json');
+if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1','::1'], true)
+    || !hash_equals('__TOKEN__', $_SERVER['HTTP_X_BRIDGE_DIAG'] ?? '')) {
+    http_response_code(404); exit;
+}
+$actual = strtolower(trim((string)(getenv('BRIDGE_OAUTH_ALLOWED_EMAIL') ?: '')));
+$match = $actual !== '' && hash_equals('__DIGEST__', hash('sha256','__SALT__'.$actual));
+echo json_encode(['configured'=>$actual!=='','matches_expected'=>$match]);
+""".replace("__TOKEN__",token).replace("__DIGEST__",digest).replace("__SALT__",salt)
+    created=False
+    try:
+        fd=os.open(str(path),os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        created=True
+        with os.fdopen(fd,"w") as f: f.write(php)
+        # Apache must be able to read the temporary file, but access is
+        # restricted to loopback and a one-time random header token.
+        os.chmod(path,0o644)
+        proc=subprocess.run(["curl","--silent","--show-error","--max-time","12",
+            "--resolve",f"{host}:443:127.0.0.1",
+            "--header",f"X-Bridge-Diag: {token}",
+            base+"/"+name],capture_output=True,text=True,timeout=16)
+        if proc.returncode: raise RuntimeError("Local HTTPS request failed")
+        data=json.loads(proc.stdout)
+        if not isinstance(data,dict) or type(data.get("configured")) is not bool or type(data.get("matches_expected")) is not bool:
+            raise ValueError("Unexpected probe response")
+        print("[INSPECT 10] Apache PHP allowed email configured:", "YES" if data["configured"] else "NO")
+        print("[INSPECT 10] Matches your entered Google email:", "YES" if data["matches_expected"] else "NO")
+        print("[INSPECT 10] Neither email address was printed.")
+        return 0
+    except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
+        print("[INSPECT 10] Runtime comparison unavailable:",type(exc).__name__)
+        return 1
+    finally:
+        if created:
+            try: path.unlink()
+            except OSError: print("[WARNING] Temporary probe cleanup failed; remove it immediately:",name)
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base",default=DEFAULT_BASE)
@@ -132,7 +188,11 @@ def main():
     ap.add_argument("--no-runtime-probe",action="store_true",help="Skip temporary Apache/PHP probe")
     ap.add_argument("--interactive",action="store_true",help="Run browser-based Google consent, code exchange and authenticated MCP test")
     ap.add_argument("--inspect",action="store_true",help="Run permanent read-only Apache, handler and log inspections without OAuth login")
+    ap.add_argument("--inspect-email",action="store_true",help="Securely compare entered Google email to Apache PHP allowed email (temporary loopback probe)")
     args=ap.parse_args()
+    if args.inspect_email:
+        print(f"SCRIPT VERSION: {SCRIPT_VERSION} | BUILD: {SCRIPT_BUILD}")
+        return inspect_runtime_email(args.base.rstrip("/"),args.probe_docroot)
     if args.inspect:
         print(f"SCRIPT VERSION: {SCRIPT_VERSION} | BUILD: {SCRIPT_BUILD}")
         return inspect_server()
