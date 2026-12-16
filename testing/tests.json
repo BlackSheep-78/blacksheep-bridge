@@ -4,9 +4,9 @@
   "description": "Human-readable inventory of executable tests, extracted from the existing Python source files. Purpose summaries without docstrings are provisional.",
   "source_of_truth": true,
   "counts": {
-    "acceptance": 59,
+    "acceptance": 60,
     "verification": 55,
-    "total": 114
+    "total": 115
   },
   "tests": [
     {
@@ -1261,6 +1261,17 @@
       "source_class": "Test",
       "source_method": "test_check",
       "file": "tests/acceptance/mcp-auth/mcp_auth_0009.py",
+      "enabled": true
+    },
+    {
+      "id": "MCP-AUTH-0010",
+      "name": "Protected DEV dummy access",
+      "purpose": "Verify private_ping accepts valid OAuth and rejects missing and invalid bearer tokens.",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0010.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0010.py",
       "enabled": true
     }
   ]

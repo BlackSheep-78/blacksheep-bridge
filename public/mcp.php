@@ -48,12 +48,23 @@ switch ($request['method']) {
             'description'=>'Return non-sensitive static information about this MCP adapter. Does not access projects, files, or private Bridge data.',
             'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]
         ],[
+            'name'=>'private_ping',
+            'description'=>'Return synthetic data only after OAuth authentication.',
+            'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]
+        ],[
             'name'=>'oauth_status',
             'description'=>'Verify OAuth bearer authentication without exposing private Bridge data.',
             'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]
         ]]];
         break;
     case 'tools/call':
+        if (($params['name'] ?? null) === 'private_ping') {
+            bridge_require_oauth();
+            $args = $params['arguments'] ?? [];
+            if (!is_array($args) || count($args) !== 0) mcp_error($id, -32602, 'private_ping accepts no arguments');
+            $result = ['content'=>[['type'=>'text','text'=>json_encode(['private'=>true,'message'=>'Authorized'])]]];
+            break;
+        }
         if (($params['name'] ?? null) === 'oauth_status') {
             $args = $params['arguments'] ?? [];
             if (!is_array($args) || count($args) !== 0) mcp_error($id, -32602, 'oauth_status accepts no arguments');
