@@ -55,9 +55,8 @@ function bridge_core_mcp_tools(string $root): array {
     foreach (['bridge_info'=>'Return non-sensitive adapter information.', 'private_ping'=>'Return synthetic authenticated data.', 'oauth_status'=>'Verify OAuth authentication.'] as $name=>$description) {
         $tools[] = ['name'=>$name,'description'=>$description,'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]];
     }
-    $instance = bridge_core_instance($root);
-    if ($instance && bridge_core_allowed($instance,'projects') && getenv('BRIDGE_OAUTH_ALLOW_PROJECTS')==='1') {
-        $tools[] = ['name'=>'projects','description'=>'List registered projects and supported actions (OAuth and explicit server permission required).','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]];
+    foreach (bridge_core_actions() as $action) {
+        $tools[] = ['name'=>$action,'description'=>'Bridge action: '.$action.'. OAuth and server authorization required. Currently only projects can be enabled for execution.', 'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]];
     }
     return $tools;
 }
