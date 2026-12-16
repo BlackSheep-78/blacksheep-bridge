@@ -91,12 +91,19 @@ def main():
                 unittest.TestSuite([mod.Test(t['source_method'])]))
             duration=round(time.monotonic()-start,3)
             outcome='FAIL' if not result.wasSuccessful() else 'SKIP' if result.skipped else 'PASS'
+            skip_reasons=[str(reason) for _,reason in result.skipped]
             details=redact(stream.getvalue()) if outcome=='FAIL' else ''
+            if outcome=='SKIP':
+                details=redact('; '.join(skip_reasons) or stream.getvalue().strip())
+            if outcome in ('FAIL','SKIP'):
+                print('  DIAGNOSTIC:',flush=True)
+                print('  Test:',t['id'],'| Status:',outcome,flush=True)
+                print('  Reason:',details or 'No reason supplied by test',flush=True)
             branch_outcome=getattr(result,'branch_outcome',outcome)
             if not isinstance(branch_outcome,str) or not branch_outcome:branch_outcome=outcome
             failed|=outcome=='FAIL'
         if args.dry_run:branch_outcome='PLANNED'
-        records.append(dict(id=t['id'],category=t['category'],name=t['name'],result=outcome,duration_seconds=duration,details=details))
+        records.append(dict(id=t['id'],category=t['category'],name=t['name'],result=outcome,duration_seconds=duration,details=details,branch_outcome=branch_outcome))
         print(f"{t['id']:<16} {t['category']:<15} {outcome:<9} {t['name']}",flush=True)
         if mode=='tree' and not args.dry_run:
             node=nodes[t['id']];branches=node.get('branches',{})
@@ -106,6 +113,11 @@ def main():
             if chosen is None:
                 terminal_status='UNHANDLED_OUTCOME'
                 failed=True
+                print('  UNHANDLED_OUTCOME: no matching branch.',flush=True)
+                print('  Available branches:',', '.join(sorted(branches)) or '(none)',flush=True)
+                print('  Actual outcome:',redact(branch_outcome),flush=True)
+                print('  Test details:',details or '(none provided)',flush=True)
+                print('  Execution stopped at:',t['id'],flush=True)
             transitions.append({'test':t['id'],'result':outcome,'outcome':branch_outcome,
                 'matched_branch':chosen,'next_test':next_id,
                 'status':terminal_status if chosen is None else 'ROUTED'})
