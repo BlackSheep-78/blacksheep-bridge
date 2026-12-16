@@ -17,7 +17,7 @@ def main():
     p.add_argument('--playbook',default='all')
     p.add_argument('--test')
     p.add_argument('--url',default=os.environ.get('BRIDGE_BASE_URL'))
-    p.add_argument('--host',choices=['dev','live'],default='dev')
+    p.add_argument('--host',choices=['dev','live'],default=None)
     p.add_argument('--include-live',action='store_true')
     p.add_argument('--dry-run',action='store_true')
     p.add_argument('--list',action='store_true')
@@ -30,7 +30,9 @@ def main():
         return 0
     recipe_path=ROOT/'playbooks'/f'{args.playbook}.json'
     if not recipe_path.is_file():p.error('Unknown playbook')
-    recipe=json.loads(recipe_path.read_text())['selection']
+    playbook=json.loads(recipe_path.read_text())
+    recipe=playbook['selection']
+    host=args.host or playbook.get('host','dev')
     if set(recipe.get('ids',[]))-set(ids):p.error('Unknown test ID in playbook')
     selected=[t for t in catalog if t.get('enabled',True) and
         (not recipe.get('categories') or t['category'] in recipe['categories']) and
@@ -38,15 +40,15 @@ def main():
         (not args.test or t['id']==args.test)]
     if not selected:p.error('No tests selected')
     hosts=json.loads((ROOT/'hosts.json').read_text())['hosts']
-    if args.host=='live' and not args.include_live:
+    if host=='live' and not args.include_live:
         p.error('LIVE execution requires --include-live')
-    if args.url and args.host=='live' and not args.include_live:
+    if args.url and host=='live' and not args.include_live:
         p.error('LIVE execution requires --include-live')
-    target_url=(args.url or hosts[args.host]['url']).rstrip('/')
-    if args.host=='dev' and target_url.rstrip('/')==hosts['live']['url'].rstrip('/'):
+    target_url=(args.url or hosts[host]['url']).rstrip('/')
+    if host=='dev' and target_url.rstrip('/')==hosts['live']['url'].rstrip('/'):
         p.error('LIVE endpoint cannot be used under DEV')
     run_legacy.Acceptance.url=target_url
-    print(f'Host: {args.host} | URL: {target_url}')
+    print(f'Host: {host} | URL: {target_url}')
     print(f"{'TEST ID':<16} {'CATEGORY':<15} {'RESULT':<9} DESCRIPTION",flush=True)
     print('-'*85,flush=True)
     records=[]; failed=False
@@ -75,7 +77,7 @@ def main():
     if not args.dry_run:
         out=ROOT/'reports';out.mkdir(exist_ok=True)
         target=out/('run-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')+'.json')
-        target.write_text(json.dumps(redact({'playbook':args.playbook,'host':args.host,'url':target_url,'tests':records}),indent=2)+'\n')
+        target.write_text(json.dumps(redact({'playbook':args.playbook,'host':host,'url':target_url,'tests':records}),indent=2)+'\n')
         print('Report:',target)
     print('Summary:',{k:sum(r['result']==k for r in records) for k in ['PASS','FAIL','SKIP','PLANNED']})
     return int(failed)

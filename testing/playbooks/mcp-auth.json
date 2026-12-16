@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "mcp-auth",
+  "selection": {
+    "ids": [
+      "MCP-AUTH-0001",
+      "MCP-AUTH-0002",
+      "MCP-AUTH-0003",
+      "MCP-AUTH-0004",
+      "MCP-AUTH-0005"
+    ]
+  },
+  "host": "dev"
+}

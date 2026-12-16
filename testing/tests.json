@@ -4,9 +4,9 @@
   "description": "Human-readable inventory of executable tests, extracted from the existing Python source files. Purpose summaries without docstrings are provisional.",
   "source_of_truth": true,
   "counts": {
-    "acceptance": 50,
+    "acceptance": 55,
     "verification": 55,
-    "total": 105
+    "total": 110
   },
   "tests": [
     {
@@ -1163,6 +1163,61 @@
       "source_method": "test_catalog_registry_matches_executable_checks",
       "enabled": true,
       "file": "tests/verification/vfy_0055.py"
+    },
+    {
+      "id": "MCP-AUTH-0001",
+      "name": "Protected resource metadata",
+      "purpose": "Protected resource metadata",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0001.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0001.py",
+      "enabled": true
+    },
+    {
+      "id": "MCP-AUTH-0002",
+      "name": "Authorization server metadata",
+      "purpose": "Authorization server metadata",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0002.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0002.py",
+      "enabled": true
+    },
+    {
+      "id": "MCP-AUTH-0003",
+      "name": "MCP initialize handshake",
+      "purpose": "MCP initialize handshake",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0003.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0003.py",
+      "enabled": true
+    },
+    {
+      "id": "MCP-AUTH-0004",
+      "name": "MCP tools discovery",
+      "purpose": "MCP tools discovery",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0004.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0004.py",
+      "enabled": true
+    },
+    {
+      "id": "MCP-AUTH-0005",
+      "name": "Unauthenticated tool challenge",
+      "purpose": "Unauthenticated tool challenge",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0005.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0005.py",
+      "enabled": true
     }
   ]
 }
