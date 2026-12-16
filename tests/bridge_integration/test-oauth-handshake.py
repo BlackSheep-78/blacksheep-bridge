@@ -7,8 +7,8 @@ Exit 1: at least one stage failed.
 import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.4.1"
-SCRIPT_BUILD = "2026-12-16-stage7-runtime-client-discovery"
+SCRIPT_VERSION = "1.4.2"
+SCRIPT_BUILD = "2026-12-16-stage7-allowlist-discovery"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -151,6 +151,12 @@ foreach ($names as $n) {
 // returned only to the loopback caller with the per-run diagnostic token.
 $out['_diagnostic_client_id'] = getenv('BRIDGE_OAUTH_CLIENT_ID') ?: null;
 $out['_diagnostic_test_redirect'] = getenv('BRIDGE_OAUTH_TEST_REDIRECT_URI') ?: null;
+$allowed = array_filter(array_map('trim', explode(',', getenv('BRIDGE_OAUTH_REDIRECT_URIS') ?: '')));
+$out['_diagnostic_allowed_redirects'] = array_values(array_filter($allowed, function($uri) {
+    $p = parse_url($uri);
+    return is_array($p) && ($p['scheme'] ?? '') === 'https'
+        && !empty($p['host']) && !isset($p['user']) && !isset($p['pass']) && !isset($p['fragment']);
+}));
 echo json_encode($out);
 """.replace("__TOKEN__",token)
         created=False
@@ -199,7 +205,7 @@ echo json_encode($out);
                 raise ValueError("Response is not JSON")
             expected=set(names)
             actual=set(data) if isinstance(data,dict) else set()
-            extra={'_diagnostic_client_id','_diagnostic_test_redirect'}
+            extra={'_diagnostic_client_id','_diagnostic_test_redirect','_diagnostic_allowed_redirects'}
             print("[INFO] 06c JSON object:", "YES" if isinstance(data,dict) else "NO")
             print("[INFO] 06c Expected field count:",len(expected & actual),"/",len(expected))
             print("[INFO] 06c Unexpected field count:",len(actual-expected-extra))
@@ -207,6 +213,10 @@ echo json_encode($out);
                 raise ValueError("Response JSON schema mismatch")
             runtime_client_id=data.get('_diagnostic_client_id') if isinstance(data.get('_diagnostic_client_id'),str) else None
             runtime_test_redirect=data.get('_diagnostic_test_redirect') if isinstance(data.get('_diagnostic_test_redirect'),str) else None
+            allowed=data.get('_diagnostic_allowed_redirects')
+            if not runtime_test_redirect and isinstance(allowed,list) and allowed and all(isinstance(x,str) for x in allowed):
+                runtime_test_redirect=allowed[0]
+            print("[INFO] 07a Registered HTTPS redirect allowlist count:",len(allowed) if isinstance(allowed,list) else "unknown")
             print("[INFO] 07a Apache/PHP Bridge client ID:", "AVAILABLE" if runtime_client_id else "MISSING")
             print("[INFO] 07a Apache/PHP test redirect URI:", "AVAILABLE" if runtime_test_redirect else "MISSING")
             for key in names:
