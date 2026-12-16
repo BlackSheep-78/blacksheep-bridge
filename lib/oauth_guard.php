@@ -4,7 +4,18 @@ require_once __DIR__ . '/oauth_store.php';
 /** Call before any private MCP operation. Never trust identity from client input. */
 function bridge_require_oauth(): array {
     header('Cache-Control: no-store');
-    $header = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    $header = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
+    if ($header === '' && function_exists('getallheaders')) {
+        foreach (getallheaders() as $name => $value) {
+            if (strcasecmp($name, 'Authorization') === 0) {
+                $header = (string)$value;
+                break;
+            }
+        }
+    }
+    if (getenv('BRIDGE_OAUTH_EMAIL_DIAGNOSTIC') === '1') {
+        error_log('Bridge OAuth guard: authorization_header=' . ($header === '' ? 'missing' : 'present'));
+    }
     // DEV-only diagnostic. Never log bearer tokens or full headers.
     $diagnostic = getenv('BRIDGE_OAUTH_EMAIL_DIAGNOSTIC') === '1';
     if ($diagnostic) {
@@ -12,6 +23,7 @@ function bridge_require_oauth(): array {
     }
     if (!preg_match('/^Bearer ([A-Za-z0-9_-]{20,256})$/D', $header, $m)) {
         if ($diagnostic) error_log('Bridge OAuth guard: bearer_format_invalid');
+        if (getenv('BRIDGE_OAUTH_EMAIL_DIAGNOSTIC') === '1') error_log('Bridge OAuth guard: bearer_format_invalid');
         bridge_oauth_deny();
     }
     try {
