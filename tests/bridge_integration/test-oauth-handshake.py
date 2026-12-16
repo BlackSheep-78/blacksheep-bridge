@@ -9,8 +9,8 @@ import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getp
 from pathlib import Path
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.6.5"
-SCRIPT_BUILD = "2026-12-16-runtime-source-discovery"
+SCRIPT_VERSION = "1.6.6"
+SCRIPT_BUILD = "2026-12-16-safe-source-path"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -124,6 +124,7 @@ def inspect_server():
            Path("/etc/apache2"),Path("/etc/systemd"),Path("/var/config"),
            Path("/srv/secrets"),Path("/srv/dev/secrets"),Path("/srv/apps")]
     hits=[]
+    matched_paths=[]
     scanned=0
     for target in roots:
         if not target.exists(): continue
@@ -145,13 +146,18 @@ def inspect_server():
                         "systemd" if "/systemd/" in str(f) else (
                         "secrets/config" if "/secrets" in str(f) or "/var/config/" in str(f) else "other")))
                     hits.append(location)
+                    matched_paths.append(str(f))
             except (OSError,UnicodeError): pass
     from collections import Counter
     print("  files scanned:",scanned)
     for category,count in sorted(Counter(hits).items()):
         print("  matching source category:",category,"files:",count)
     if not hits: print("  no source found in extended scan")
-    print("  NOTE: This does not reveal which source the running PHP process loaded.")
+    print("[INSPECT 12] Matching source paths (no file contents):")
+    for path in sorted(set(matched_paths))[:20]:
+        print("  source path:",path)
+    if not matched_paths: print("  none")
+    print("  NOTE: A matching file is not proof that Apache PHP loads it.")
     print("INSPECTION COMPLETE. No server settings or files were changed.")
     return 0
 
