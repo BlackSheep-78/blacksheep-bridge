@@ -9,8 +9,8 @@ import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getp
 from pathlib import Path
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.6.6"
-SCRIPT_BUILD = "2026-12-16-safe-source-path"
+SCRIPT_VERSION = "1.6.7"
+SCRIPT_BUILD = "2026-12-16-apache-email-read"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -161,6 +161,66 @@ def inspect_server():
     print("INSPECTION COMPLETE. No server settings or files were changed.")
     return 0
 
+def reveal_runtime_email(base, docroot):
+    """Read Apache/PHP's effective allowed email, only via authenticated loopback."""
+    host = parse.urlsplit(base).hostname
+    root = Path(docroot)
+    if not host or not root.is_dir():
+        print("[EMAIL READ] DEV host or document root unavailable.")
+        return 1
+    token = secrets.token_hex(32)
+    name = ".bridge-email-read-" + secrets.token_hex(16) + ".php"
+    path = root / name
+    php = """<?php
+header('Cache-Control: no-store');
+header('Content-Type: application/json');
+if (!in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1','::1'], true)
+    || !hash_equals('__TOKEN__', $_SERVER['HTTP_X_BRIDGE_DIAG'] ?? '')) {
+    http_response_code(404); exit;
+}
+$g = getenv('BRIDGE_OAUTH_ALLOWED_EMAIL');
+$s = $_SERVER['BRIDGE_OAUTH_ALLOWED_EMAIL'] ?? null;
+echo json_encode([
+    'getenv' => $g === false ? null : $g,
+    'server' => is_string($s) ? $s : null
+]);
+""".replace("__TOKEN__", token)
+    created = False
+    try:
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        created = True
+        with os.fdopen(fd, "w") as f:
+            f.write(php)
+        os.chmod(path, 0o644)
+        proc = subprocess.run(
+            ["curl", "--silent", "--show-error", "--fail", "--max-time", "12",
+             "--resolve", f"{host}:443:127.0.0.1",
+             "--header", f"X-Bridge-Diag: {token}", base + "/" + name],
+            capture_output=True, text=True, timeout=16)
+        if proc.returncode:
+            raise RuntimeError("Local HTTPS request failed")
+        data = json.loads(proc.stdout)
+        if not isinstance(data, dict) or set(data) != {"getenv", "server"} or any(
+            v is not None and not isinstance(v, str) for v in data.values()
+        ):
+            raise ValueError("Unexpected response")
+        for key in ("getenv", "server"):
+            value = data[key]
+            print(f"[EMAIL READ] Apache PHP {key}: {value!r}" if value is not None
+                  else f"[EMAIL READ] Apache PHP {key}: NOT SET")
+        print("[EMAIL READ] Local terminal only. Do not share email-containing output.")
+        return 0
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        print("[EMAIL READ] Unavailable:", type(exc).__name__)
+        return 1
+    finally:
+        if created:
+            try:
+                path.unlink()
+            except OSError:
+                print("[WARNING] Remove temporary PHP probe immediately:", name)
+
+
 def inspect_runtime_email(base, docroot):
     """Compare user-entered expected email to Apache PHP runtime, without printing either."""
     expected=getpass.getpass("Expected authorized Google email (hidden): ").strip().lower()
@@ -228,7 +288,11 @@ def main():
     ap.add_argument("--interactive",action="store_true",help="Run browser-based Google consent, code exchange and authenticated MCP test")
     ap.add_argument("--inspect",action="store_true",help="Run permanent read-only Apache, handler and log inspections without OAuth login")
     ap.add_argument("--inspect-email",action="store_true",help="Securely compare entered Google email to Apache PHP allowed email (temporary loopback probe)")
+    ap.add_argument("--read-apache-email",action="store_true",help="Show Apache/PHP allowed email in local terminal ONLY; never share output")
     args=ap.parse_args()
+    if args.read_apache_email:
+        print(f"SCRIPT VERSION: {SCRIPT_VERSION} | BUILD: {SCRIPT_BUILD}")
+        return reveal_runtime_email(args.base.rstrip("/"), args.probe_docroot)
     if args.inspect_email:
         print(f"SCRIPT VERSION: {SCRIPT_VERSION} | BUILD: {SCRIPT_BUILD}")
         return inspect_runtime_email(args.base.rstrip("/"),args.probe_docroot)
