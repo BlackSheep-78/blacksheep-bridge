@@ -7,8 +7,8 @@ Exit 1: at least one stage failed.
 import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.4.0"
-SCRIPT_BUILD = "2026-12-16-stage7-authorization-preflight"
+SCRIPT_VERSION = "1.4.1"
+SCRIPT_BUILD = "2026-12-16-stage7-runtime-client-discovery"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -117,6 +117,8 @@ def main():
             print("[INFO] 06b Apache config reference",key,":","FOUND" if key in found else "NOT FOUND")
         print("[INFO] 06b scanned",len(config_files),"files; unreadable",unreadable,
               "| a reference is NOT proof the variable reaches PHP.")
+    runtime_client_id=None
+    runtime_test_redirect=None
     # Stage 06c: create an unguessable temporary PHP file in the selected
     # document root, invoke it only over the local loopback interface, and
     # remove it in finally. PHP itself rejects non-loopback callers.
@@ -145,6 +147,10 @@ foreach ($names as $n) {
     $v = getenv($n);
     $out[$n] = ($v !== false && $v !== '');
 }
+// These are configuration inputs, not Google OAuth secrets. They are
+// returned only to the loopback caller with the per-run diagnostic token.
+$out['_diagnostic_client_id'] = getenv('BRIDGE_OAUTH_CLIENT_ID') ?: null;
+$out['_diagnostic_test_redirect'] = getenv('BRIDGE_OAUTH_TEST_REDIRECT_URI') ?: null;
 echo json_encode($out);
 """.replace("__TOKEN__",token)
         created=False
@@ -193,11 +199,16 @@ echo json_encode($out);
                 raise ValueError("Response is not JSON")
             expected=set(names)
             actual=set(data) if isinstance(data,dict) else set()
+            extra={'_diagnostic_client_id','_diagnostic_test_redirect'}
             print("[INFO] 06c JSON object:", "YES" if isinstance(data,dict) else "NO")
             print("[INFO] 06c Expected field count:",len(expected & actual),"/",len(expected))
-            print("[INFO] 06c Unexpected field count:",len(actual-expected))
-            if not isinstance(data,dict) or actual!=expected or any(type(v) is not bool for v in data.values()):
+            print("[INFO] 06c Unexpected field count:",len(actual-expected-extra))
+            if not isinstance(data,dict) or not expected.issubset(actual) or actual-expected-extra or any(type(data[k]) is not bool for k in names):
                 raise ValueError("Response JSON schema mismatch")
+            runtime_client_id=data.get('_diagnostic_client_id') if isinstance(data.get('_diagnostic_client_id'),str) else None
+            runtime_test_redirect=data.get('_diagnostic_test_redirect') if isinstance(data.get('_diagnostic_test_redirect'),str) else None
+            print("[INFO] 07a Apache/PHP Bridge client ID:", "AVAILABLE" if runtime_client_id else "MISSING")
+            print("[INFO] 07a Apache/PHP test redirect URI:", "AVAILABLE" if runtime_test_redirect else "MISSING")
             for key in names:
                 print("[INFO] 06c Apache/PHP runtime",key,":","SET" if data[key] else "MISSING")
             missing=sum(not data[key] for key in names)
@@ -218,8 +229,8 @@ echo json_encode($out);
                     print("[FAIL] 06c Cleanup failed: remove temporary probe from DocumentRoot immediately")
                     results.append(("FAIL","06c cleanup","Temporary file removal failed",None))
     print("[INFO] 07 Authorization redirect subchecks")
-    client_id=args.client_id or os.environ.get("BRIDGE_OAUTH_CLIENT_ID")
-    redirect_uri=args.redirect_uri or os.environ.get("BRIDGE_OAUTH_TEST_REDIRECT_URI")
+    client_id=args.client_id or os.environ.get("BRIDGE_OAUTH_CLIENT_ID") or runtime_client_id
+    redirect_uri=args.redirect_uri or os.environ.get("BRIDGE_OAUTH_TEST_REDIRECT_URI") or runtime_test_redirect
     print("[INFO] 07a Bridge OAuth client ID:", "PROVIDED" if client_id else "MISSING")
     print("[INFO] 07a Registered HTTPS test redirect URI:", "PROVIDED" if redirect_uri else "MISSING")
     if not meta:
