@@ -4,9 +4,9 @@
   "description": "Human-readable inventory of executable tests, extracted from the existing Python source files. Purpose summaries without docstrings are provisional.",
   "source_of_truth": true,
   "counts": {
-    "acceptance": 58,
+    "acceptance": 59,
     "verification": 55,
-    "total": 113
+    "total": 114
   },
   "tests": [
     {
@@ -1250,6 +1250,17 @@
       "source_class": "Test",
       "source_method": "test_check",
       "file": "tests/acceptance/mcp-auth/mcp_auth_0008.py",
+      "enabled": true
+    },
+    {
+      "id": "MCP-AUTH-0009",
+      "name": "End-to-end DEV OAuth handshake",
+      "purpose": "Interactive browser consent, callback state, PKCE token exchange and authenticated MCP call.",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0009.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0009.py",
       "enabled": true
     }
   ]
