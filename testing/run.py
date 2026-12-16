@@ -1431,12 +1431,31 @@ def main():
     parser.add_argument('--url', default=os.environ.get('BRIDGE_BASE_URL'))
     parser.add_argument('--timeout', type=float, default=10)
     parser.add_argument('--case', help='Stable ID, e.g. AT-API-0001')
-    parser.add_argument('--environment', required=True, help='Explicit environment label, e.g. development')
+    parser.add_argument('--environment', help='Environment label; defaults to local instance configuration')
     parser.add_argument('--deployed-commit', help='Verified full commit hash actually deployed; omitted means unknown')
     parser.add_argument('--results-dir', default=str(Path.home() / '.local' / 'state' / 'blacksheep-bridge' / 'acceptance-results'))
     parser.add_argument('--keep-details', type=int, default=20)
     parser.add_argument('--token-env', default='BRIDGE_TEST_TOKEN', help='Environment variable holding the token for authenticated cases')
     args = parser.parse_args()
+    if not args.environment or not args.url:
+        try:
+            config = json.loads(Acceptance.instance_config.read_text(encoding='utf-8'))
+            if not isinstance(config, dict):
+                raise ValueError('Invalid instance configuration')
+        except (OSError, ValueError):
+            parser.error('Cannot load local instance configuration; supply explicit environment and URL')
+        local_environment = config.get('environment')
+        local_url = config.get('api_url')
+        if args.environment and args.environment != local_environment:
+            parser.error('Explicit environment differs from local configuration; supply explicit URL')
+        if args.url and args.url != local_url:
+            parser.error('Explicit URL differs from local configuration; supply explicit environment')
+        args.environment = args.environment or local_environment
+        args.url = args.url or local_url
+    if not isinstance(args.environment, str) or not args.environment.strip():
+        parser.error('Local instance configuration lacks an environment label')
+    if not isinstance(args.url, str):
+        parser.error('Local instance configuration lacks an API URL')
     parsed = urllib.parse.urlsplit(args.url or '')
     if parsed.scheme not in ('http', 'https') or not parsed.netloc or parsed.query or parsed.fragment or parsed.username or parsed.password:
         parser.error('Supply --url or BRIDGE_BASE_URL: exact HTTP(S) endpoint, without credentials, query or fragment')
