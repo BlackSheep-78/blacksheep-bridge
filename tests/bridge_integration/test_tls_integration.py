@@ -41,6 +41,11 @@ class TLSIntegration(unittest.TestCase):
         path.write_text(new)
         self.assertEqual(self.plan()[2], new)
 
+    def test_dev_oauth_issuer_is_configured(self):
+        new = self.plan()[2]
+        self.assertIn('SetEnv BRIDGE_OAUTH_ISSUER "https://' + tls.HOST + '"', new)
+        self.assertNotIn('BRIDGE_OAUTH_ISSUER "http://', new)
+
     def test_production_host_rejected(self):
         with self.assertRaises(ValueError):
             self.plan('live.bridge.blacksheep-node-c04fe.com')

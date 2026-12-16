@@ -60,6 +60,7 @@ def plan(available, enabled, host, source, secrets):
         lines.append('AliasMatch "^' + re.escape(route) + '$" "' + str(source) + '/public/' + filename + '"')
     lines += ['<Directory "' + str(source) + '/public">',
               '    SetEnv BLACKSHEEP_SECRETS_ROOT "' + str(secrets) + '"',
+              '    SetEnv BRIDGE_OAUTH_ISSUER "https://' + host + '"',
               '    Require all granted', '    Options -Indexes', '    AllowOverride None', '</Directory>', END]
     block = re.sub(r'\s*</VirtualHost\s*>', lambda _: '\n' + '\n'.join(lines) + '\n</VirtualHost>', block, count=1, flags=re.I)
     return p, text, text[:m.start()] + block + text[m.end():]
