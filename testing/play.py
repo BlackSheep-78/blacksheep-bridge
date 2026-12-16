@@ -31,7 +31,9 @@ def main():
     recipe_path=ROOT/'playbooks'/f'{args.playbook}.json'
     if not recipe_path.is_file():p.error('Unknown playbook')
     playbook=json.loads(recipe_path.read_text())
-    recipe=playbook['selection']
+    mode=playbook.get('mode','list')
+    if mode not in ('list','tree'):p.error('Unknown playbook mode')
+    recipe=playbook.get('selection',{})
     host=args.host or playbook.get('host','dev')
     if set(recipe.get('ids',[]))-set(ids):p.error('Unknown test ID in playbook')
     selected=[t for t in catalog if t.get('enabled',True) and
@@ -51,8 +53,27 @@ def main():
     print(f'Host: {host} | URL: {target_url}')
     print(f"{'TEST ID':<16} {'CATEGORY':<15} {'RESULT':<9} DESCRIPTION",flush=True)
     print('-'*85,flush=True)
-    records=[]; failed=False
-    for t in selected:
+    records=[]; failed=False; transitions=[]; visited=set(); terminal_status='COMPLETED'
+    by_id={t['id']:t for t in selected}
+    if mode=='tree':
+        nodes=playbook.get('nodes',{})
+        current=playbook.get('start')
+        if not current or current not in nodes:p.error('Tree start must be a defined node')
+        for node_id,node in nodes.items():
+            if node_id not in by_id:p.error('Tree node not selected: '+node_id)
+            branches=node.get('branches',{})
+            if not isinstance(branches,dict):p.error('Tree branches must be an object')
+            for destination in list(branches.values())+[node.get('default')]:
+                if destination is not None and destination not in nodes:p.error('Unknown tree destination: '+str(destination))
+        queue=[];cursor=current
+        while cursor is not None:
+            if cursor in visited:p.error('Cycle detected in tree: '+cursor)
+            visited.add(cursor);queue.append(by_id[cursor])
+            # Only the current test is executed; next node is chosen after its result.
+            break
+    else:queue=selected
+    while queue:
+        t=queue.pop(0)
         file=(ROOT/t['file']).resolve()
         try:
             file.relative_to(ROOT)
@@ -71,14 +92,38 @@ def main():
             duration=round(time.monotonic()-start,3)
             outcome='FAIL' if not result.wasSuccessful() else 'SKIP' if result.skipped else 'PASS'
             details=redact(stream.getvalue()) if outcome=='FAIL' else ''
+            branch_outcome=getattr(result,'branch_outcome',outcome)
+            if not isinstance(branch_outcome,str) or not branch_outcome:branch_outcome=outcome
             failed|=outcome=='FAIL'
+        if args.dry_run:branch_outcome='PLANNED'
         records.append(dict(id=t['id'],category=t['category'],name=t['name'],result=outcome,duration_seconds=duration,details=details))
         print(f"{t['id']:<16} {t['category']:<15} {outcome:<9} {t['name']}",flush=True)
+        if mode=='tree' and not args.dry_run:
+            node=nodes[t['id']];branches=node.get('branches',{})
+            matched=branch_outcome in branches
+            chosen=branch_outcome if matched else ('default' if 'default' in node else None)
+            next_id=branches.get(branch_outcome) if matched else node.get('default')
+            if chosen is None:
+                terminal_status='UNHANDLED_OUTCOME'
+                failed=True
+            transitions.append({'test':t['id'],'result':outcome,'outcome':branch_outcome,
+                'matched_branch':chosen,'next_test':next_id,
+                'status':terminal_status if chosen is None else 'ROUTED'})
+            print(f'  Outcome: {branch_outcome} | Branch: {chosen or "NONE"} | Next: {next_id or "STOP"}',flush=True)
+            if next_id:
+                if next_id in visited:
+                    terminal_status='CYCLE_DETECTED';failed=True;break
+                visited.add(next_id);queue.append(by_id[next_id])
     if not args.dry_run:
         out=ROOT/'reports';out.mkdir(exist_ok=True)
         target=out/('run-'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')+'.json')
-        target.write_text(json.dumps(redact({'playbook':args.playbook,'host':host,'url':target_url,'tests':records}),indent=2)+'\n')
+        target.write_text(json.dumps(redact({'playbook':args.playbook,'host':host,'url':target_url,'tests':records,'transitions':transitions,'terminal_status':terminal_status,'unvisited_nodes':sorted(set(nodes)-visited) if mode=='tree' else []}),indent=2)+'\n')
+        if mode=='tree':
+            readable=target.with_suffix('.txt')
+            readable.write_text('\n'.join([f"{x['test']} outcome={x['outcome']} branch={x['matched_branch']} next={x['next_test']}" for x in transitions]+[f'Status: {terminal_status}',f'Unvisited: {sorted(set(nodes)-visited)}'])+'\n')
+            print('Trace:',readable)
         print('Report:',target)
+    if mode=='tree' and args.dry_run:print('Tree start:',current,'| nodes:',len(nodes))
     print('Summary:',{k:sum(r['result']==k for r in records) for k in ['PASS','FAIL','SKIP','PLANNED']})
     return int(failed)
 if __name__=='__main__':sys.exit(main())

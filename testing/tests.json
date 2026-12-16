@@ -4,9 +4,9 @@
   "description": "Human-readable inventory of executable tests, extracted from the existing Python source files. Purpose summaries without docstrings are provisional.",
   "source_of_truth": true,
   "counts": {
-    "acceptance": 55,
+    "acceptance": 56,
     "verification": 55,
-    "total": 110
+    "total": 111
   },
   "tests": [
     {
@@ -1217,6 +1217,17 @@
       "source_class": "Test",
       "source_method": "test_check",
       "file": "tests/acceptance/mcp-auth/mcp_auth_0005.py",
+      "enabled": true
+    },
+    {
+      "id": "MCP-AUTH-0006",
+      "name": "OAuth authorization redirect with PKCE",
+      "purpose": "Verify registered DEV OAuth client redirects to Google with PKCE S256, without following redirect or exposing credentials.",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0006.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0006.py",
       "enabled": true
     }
   ]

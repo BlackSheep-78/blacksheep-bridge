@@ -7,8 +7,10 @@
       "MCP-AUTH-0002",
       "MCP-AUTH-0003",
       "MCP-AUTH-0004",
-      "MCP-AUTH-0005"
+      "MCP-AUTH-0005",
+      "MCP-AUTH-0006"
     ]
   },
-  "host": "dev"
+  "host": "dev",
+  "mode": "list"
 }
