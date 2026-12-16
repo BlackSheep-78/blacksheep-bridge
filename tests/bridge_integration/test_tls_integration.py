@@ -50,6 +50,33 @@ class TLSIntegration(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.plan()
 
+    def test_enabled_link_to_conf_available(self):
+        config_dir = Path(self.tmp.name) / 'conf-available'
+        config_dir.mkdir()
+        target = config_dir / 'actual-tls.conf'
+        target.write_text(self.live + self.dev)
+        self.path.unlink()
+        (self.enabled / self.path.name).unlink()
+        self.path.symlink_to(target)
+        (self.enabled / 'different-enabled-name.conf').symlink_to(self.path)
+        selected, old, new = self.plan()
+        self.assertEqual(selected, target)
+        self.assertTrue(new.startswith(self.live))
+        backup = Path(self.tmp.name) / 'backup'
+        backup.mkdir()
+        tls.apply_plan(selected, old, new, backup)
+        tls.restore_backup(backup, self.available)
+        self.assertEqual(target.read_text(), old)
+
+    def test_enabled_link_outside_configuration_roots_rejected(self):
+        target = Path(self.tmp.name) / 'outside.conf'
+        target.write_text(self.dev)
+        self.path.unlink()
+        (self.enabled / self.path.name).unlink()
+        (self.enabled / 'external.conf').symlink_to(target)
+        with self.assertRaises(ValueError):
+            self.plan()
+
     def test_ambiguous_vhost_rejected(self):
         self.path.write_text(self.live + self.dev + self.dev)
         with self.assertRaises(ValueError):
