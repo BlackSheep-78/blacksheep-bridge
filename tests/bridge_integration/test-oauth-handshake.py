@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Read-only, verbose Black Sheep Bridge OAuth diagnostic. Python 3 stdlib only.
-Never prints tokens, authorization codes, cookies, client secrets, or full redirect URLs.
+Never prints tokens, authorization codes, cookies, client secrets, or final callback URLs.
+Interactive mode prints the initial authorization URL for the user to open.
 Exit 0: automated stages passed (interactive stages may be BLOCKED).
 Exit 1: at least one stage failed.
 """
-import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess
+import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getpass
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.4.2"
-SCRIPT_BUILD = "2026-12-16-stage7-allowlist-discovery"
+SCRIPT_VERSION = "1.5.0"
+SCRIPT_BUILD = "2026-12-16-stage8-11-interactive-handshake"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -34,6 +35,7 @@ def main():
     ap.add_argument("--check-local-env",action="store_true",help="Legacy option; CLI environment is always checked")
     ap.add_argument("--probe-docroot",default="/srv/dev/blacksheep-bridge/public",help="Apache DocumentRoot for the DEV virtual host")
     ap.add_argument("--no-runtime-probe",action="store_true",help="Skip temporary Apache/PHP probe")
+    ap.add_argument("--interactive",action="store_true",help="Run browser-based Google consent, code exchange and authenticated MCP test")
     args=ap.parse_args()
     base=args.base.rstrip("/")
     if parse.urlsplit(base).scheme!="https": ap.error("--base must use HTTPS")
@@ -238,6 +240,7 @@ echo json_encode($out);
                 except OSError:
                     print("[FAIL] 06c Cleanup failed: remove temporary probe from DocumentRoot immediately")
                     results.append(("FAIL","06c cleanup","Temporary file removal failed",None))
+    flow=None
     print("[INFO] 07 Authorization redirect subchecks")
     client_id=args.client_id or os.environ.get("BRIDGE_OAUTH_CLIENT_ID") or runtime_client_id
     redirect_uri=args.redirect_uri or os.environ.get("BRIDGE_OAUTH_TEST_REDIRECT_URI") or runtime_test_redirect
@@ -275,10 +278,78 @@ echo json_encode($out);
                 if code==503:
                     return ("FAIL","HTTP 503: authorization handler configuration or runtime error; inspect server logs safely",None)
                 return ("FAIL",f"HTTP {code}; redirect host={target}; expected HTTPS accounts.google.com",None)
-            stage("07 Authorization redirect",authorization)
-    for n in ("08 Google user consent","09 Authorization code callback/state","10 PKCE token exchange","11 Authenticated MCP tool call"):
-        print("[BLOCKED]",n+": requires browser consent and a valid one-time authorization code; no credentials are requested by this script")
-        results.append(("BLOCKED",n,"Interactive authorization required",None))
+            authorized=stage("07 Authorization redirect",authorization)
+            if authorized:
+                flow={"client_id":client_id,"redirect_uri":redirect_uri,"verifier":verifier,
+                      "state":parse.parse_qs(parse.urlsplit(base+"/oauth/authorize?"+query).query)["state"][0],
+                      "authorization_url":base+"/oauth/authorize?"+query}
+    if not args.interactive or not flow:
+        why="run with --interactive after Stage 7 passes" if not args.interactive else "Stage 7 must pass first"
+        for n in ("08 Google user consent","09 Authorization code callback/state","10 PKCE token exchange","11 Authenticated MCP tool call"):
+            print("[BLOCKED]",n+":",why)
+            results.append(("BLOCKED",n,why,None))
+    else:
+        print("[INFO] 08 Open this authorization URL in a browser (do not share it):")
+        print(flow["authorization_url"])
+        print("[INFO] 08 Sign in to Google, approve Bridge access, then copy the FINAL redirected HTTPS URL.")
+        print("[INFO] 08 Paste the final URL below. Input is hidden and is never logged.")
+        try:
+            callback=getpass.getpass("Final callback URL (hidden): ").strip()
+        except (EOFError,KeyboardInterrupt):
+            callback=""
+        if not callback:
+            print("[BLOCKED] 08 Google user consent: no callback supplied")
+            results.append(("BLOCKED","08 Google user consent","No callback supplied",None))
+            for n in ("09 Authorization code callback/state","10 PKCE token exchange","11 Authenticated MCP tool call"):
+                print("[BLOCKED]",n+": browser consent incomplete")
+                results.append(("BLOCKED",n,"Browser consent incomplete",None))
+        else:
+            parsed=parse.urlsplit(callback)
+            expected=parse.urlsplit(flow["redirect_uri"])
+            match=(parsed.scheme,parsed.netloc,parsed.path)==(expected.scheme,expected.netloc,expected.path)
+            params=parse.parse_qs(parsed.query,keep_blank_values=True)
+            states=params.get("state",[])
+            codes=params.get("code",[])
+            oauth_errors=params.get("error",[])
+            print("[INFO] 08 Callback matches registered redirect:", "YES" if match else "NO")
+            print("[INFO] 08 Authorization code present:", "YES" if len(codes)==1 and bool(codes[0]) else "NO")
+            if oauth_errors:
+                print("[FAIL] 08 Google consent: OAuth error returned; error details suppressed")
+                results.append(("FAIL","08 Google user consent","OAuth error returned",None))
+            elif not match or len(states)!=1 or not secrets.compare_digest(states[0],flow["state"]) or len(codes)!=1 or not codes[0]:
+                print("[FAIL] 09 Callback/state: redirect, state, or code invalid")
+                results.append(("FAIL","09 Authorization code callback/state","Callback validation failed",None))
+            else:
+                print("[PASS] 08 Google consent: authorization callback received")
+                results.append(("PASS","08 Google user consent","Callback received",None))
+                print("[PASS] 09 Callback/state: redirect, state and authorization code validated")
+                results.append(("PASS","09 Authorization code callback/state","Callback validated",None))
+                try:
+                    payload=parse.urlencode({"grant_type":"authorization_code","code":codes[0],
+                        "redirect_uri":flow["redirect_uri"],"client_id":flow["client_id"],
+                        "code_verifier":flow["verifier"]}).encode()
+                    status,_,token_obj=http(base+"/oauth/token","POST",payload,
+                        {"Content-Type":"application/x-www-form-urlencoded"})
+                    token=token_obj.get("access_token") if isinstance(token_obj,dict) else None
+                    if status!=200 or not isinstance(token,str) or not token:
+                        print("[FAIL] 10 PKCE token exchange: HTTP",status,"; no access token")
+                        results.append(("FAIL","10 PKCE token exchange",f"HTTP {status}",None))
+                    else:
+                        print("[PASS] 10 PKCE token exchange: HTTP 200; access token received (hidden)")
+                        results.append(("PASS","10 PKCE token exchange","Access token received",None))
+                        body=json.dumps({"jsonrpc":"2.0","id":2,"method":"tools/call",
+                            "params":{"name":"oauth_status","arguments":{}}}).encode()
+                        code,_,obj=http(base+"/mcp","POST",body,
+                            {"Content-Type":"application/json","Accept":"application/json, text/event-stream",
+                             "Authorization":"Bearer "+token})
+                        ok=code==200 and isinstance(obj,dict) and "result" in obj and "error" not in obj
+                        print("["+("PASS" if ok else "FAIL")+"] 11 Authenticated MCP tool call: HTTP",code,
+                              "; valid tool result:", "YES" if ok else "NO")
+                        results.append(("PASS" if ok else "FAIL","11 Authenticated MCP tool call",f"HTTP {code}",None))
+                except Exception as exc:
+                    print("[FAIL] 10/11 OAuth exchange or MCP call:",type(exc).__name__,
+                          "(details suppressed)")
+                    results.append(("FAIL","10/11 OAuth exchange or MCP call",type(exc).__name__,None))
     failures=[r for r in results if r[0]=="FAIL"]
     print("\\nSUMMARY: PASS",sum(r[0]=="PASS" for r in results),"FAIL",len(failures),"BLOCKED",sum(r[0]=="BLOCKED" for r in results))
     if failures: print("FIRST FAILURE:",failures[0][1],"-",failures[0][2])
