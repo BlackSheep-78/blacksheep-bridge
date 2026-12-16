@@ -91,14 +91,12 @@ def main():
                 unittest.TestSuite([mod.Test(t['source_method'])]))
             duration=round(time.monotonic()-start,3)
             outcome='FAIL' if not result.wasSuccessful() else 'SKIP' if result.skipped else 'PASS'
-            skip_reasons=[str(reason) for _,reason in result.skipped]
             details=redact(stream.getvalue()) if outcome=='FAIL' else ''
             if outcome=='SKIP':
-                details=redact('; '.join(skip_reasons) or stream.getvalue().strip())
+                details=redact('; '.join(str(reason) for _,reason in result.skipped))
             if outcome in ('FAIL','SKIP'):
-                print('  DIAGNOSTIC:',flush=True)
-                print('  Test:',t['id'],'| Status:',outcome,flush=True)
-                print('  Reason:',details or 'No reason supplied by test',flush=True)
+                print('  DIAGNOSTIC:',t['id'],'status=',outcome,flush=True)
+                print('  Reason:',details or 'No details provided',flush=True)
             branch_outcome=getattr(result,'branch_outcome',outcome)
             if not isinstance(branch_outcome,str) or not branch_outcome:branch_outcome=outcome
             failed|=outcome=='FAIL'
@@ -107,17 +105,22 @@ def main():
         print(f"{t['id']:<16} {t['category']:<15} {outcome:<9} {t['name']}",flush=True)
         if mode=='tree' and not args.dry_run:
             node=nodes[t['id']];branches=node.get('branches',{})
+            if outcome=='SKIP':
+                for rule in node.get('outcome_rules',[]):
+                    if rule.get('status')=='SKIP' and rule.get('reason_equals')==details:
+                        branch_outcome=rule['outcome']
+                        break
             matched=branch_outcome in branches
             chosen=branch_outcome if matched else ('default' if 'default' in node else None)
             next_id=branches.get(branch_outcome) if matched else node.get('default')
             if chosen is None:
                 terminal_status='UNHANDLED_OUTCOME'
                 failed=True
-                print('  UNHANDLED_OUTCOME: no matching branch.',flush=True)
-                print('  Available branches:',', '.join(sorted(branches)) or '(none)',flush=True)
-                print('  Actual outcome:',redact(branch_outcome),flush=True)
-                print('  Test details:',details or '(none provided)',flush=True)
-                print('  Execution stopped at:',t['id'],flush=True)
+                print('  UNHANDLED_OUTCOME:',t['id'],flush=True)
+                print('  Actual:',branch_outcome,'| Result:',outcome,flush=True)
+                print('  Reason:',details or '(none)',flush=True)
+                print('  Available branches:',', '.join(branches) or '(none)',flush=True)
+                print('  Previous path:', ' -> '.join(x['test'] for x in transitions) or '(start)',flush=True)
             transitions.append({'test':t['id'],'result':outcome,'outcome':branch_outcome,
                 'matched_branch':chosen,'next_test':next_id,
                 'status':terminal_status if chosen is None else 'ROUTED'})

@@ -4,9 +4,9 @@
   "description": "Human-readable inventory of executable tests, extracted from the existing Python source files. Purpose summaries without docstrings are provisional.",
   "source_of_truth": true,
   "counts": {
-    "acceptance": 56,
+    "acceptance": 57,
     "verification": 55,
-    "total": 111
+    "total": 112
   },
   "tests": [
     {
@@ -1228,6 +1228,17 @@
       "source_class": "Test",
       "source_method": "test_check",
       "file": "tests/acceptance/mcp-auth/mcp_auth_0006.py",
+      "enabled": true
+    },
+    {
+      "id": "MCP-AUTH-0007",
+      "name": "DEV OAuth test client configuration",
+      "purpose": "Check that DEV OAuth client ID and registered test redirect URI are configured, without exposing values.",
+      "category": "acceptance",
+      "source_file": "tests/acceptance/mcp-auth/mcp_auth_0007.py",
+      "source_class": "Test",
+      "source_method": "test_check",
+      "file": "tests/acceptance/mcp-auth/mcp_auth_0007.py",
       "enabled": true
     }
   ]

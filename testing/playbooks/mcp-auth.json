@@ -8,9 +8,32 @@
       "MCP-AUTH-0003",
       "MCP-AUTH-0004",
       "MCP-AUTH-0005",
-      "MCP-AUTH-0006"
+      "MCP-AUTH-0006",
+      "MCP-AUTH-0007"
     ]
   },
   "host": "dev",
-  "mode": "list"
+  "mode": "tree",
+  "start": "MCP-AUTH-0006",
+  "nodes": {
+    "MCP-AUTH-0006": {
+      "outcome_rules": [
+        {
+          "status": "SKIP",
+          "reason_equals": "Set BRIDGE_OAUTH_CLIENT_ID and BRIDGE_OAUTH_TEST_REDIRECT_URI for registered DEV test client",
+          "outcome": "missing_configuration"
+        }
+      ],
+      "branches": {
+        "missing_configuration": "MCP-AUTH-0007",
+        "PASS": null
+      }
+    },
+    "MCP-AUTH-0007": {
+      "branches": {
+        "PASS": null,
+        "FAIL": null
+      }
+    }
+  }
 }
