@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "name": "verification",
+  "selection": {
+    "categories": [
+      "verification"
+    ]
+  }
+}
