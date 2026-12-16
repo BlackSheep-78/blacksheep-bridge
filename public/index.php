@@ -83,22 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
                 'project_selection' => array('parameter' => 'project', 'default' => 'blacksheep-bridge',
                     'discovery' => array('action' => 'projects'),
                     'description' => 'Authenticate and request projects for current registered names, branches and supported actions. Secrets is not a project.'),
-                'parameters' => array('projects' => array('action' => 'projects'),
-                    'files' => array('actions' => array('list','scan','read','search','write','mkdir'), 'scope' => 'Configured root; project optionally selects a registered repository. Available only when listed in actions.',
-                        'read' => array('action'=>'read','path'=>'relative/path'),
-                        'write' => array('action'=>'write','path'=>'relative/path','content'=>'UTF-8 text or base64','encoding'=>'utf-8 or base64','expected_sha256'=>'Hash returned by read; new files instead require create=true')),
-                    'git' => array('diff' => array('action'=>'diff','project'=>'registered project','paths'=>array('selected/file')),
-                        'commit' => array('action'=>'commit','paths'=>array('selected/file'),'expected_head'=>'from diff','expected_snapshot'=>'from diff','message'=>'commit message','author'=>array('name'=>'author name','email'=>'author email')),
-                        'push' => array('action'=>'push','expected_head'=>'exact commit to publish')),
-                    'clone_repository' => array('action'=>'clone_repository','project'=>'blacksheep-bridge','owner'=>'GitHub account login','name'=>'existing-repository','description'=>'Clone an existing repository into this instance repository root and register it. Returns job_id. Automatically provisions an environment-specific deploy key (read-only for deployment profile). Requires protected GitHub credential, repository admin permission and verified GitHub host key. Refuses existing folders or registrations; never configures Apache.'),
-                    'create_repository' => array('action'=>'create_repository','project'=>'blacksheep-bridge','owner'=>'GitHub account login','name'=>'new-repository','private'=>true,'description'=>'Optional description; private defaults to true. Returns job_id. Requires protected server GitHub authorization; creates repository, per-repo deploy key, clone and registration. It does not configure a website.'),
-                    'pull' => array('action' => 'pull', 'environment' => $bridgeEnvironment, 'project' => 'Registered name returned by projects'),
-                    'test' => array('action' => 'test', 'environment' => $bridgeEnvironment, 'suite' => 'internal (default) or acceptance', 'commit' => 'Required for internal tests only: full commit hash from this instance pull',
-                        'acceptance_example' => array('action'=>'test','project'=>'blacksheep-bridge','suite'=>'acceptance','playbook'=>'acceptance-tests/all-tests.json','group'=>'dev'),
-                        'acceptance_parameters' => array('playbook'=>'Repository-relative JSON file inside acceptance-tests; defaults to all-tests.json', 'group'=>'Optional named recipe from that playbook; omitted uses its default', 'include_live'=>'Boolean, default false; explicitly true to include live hosts', 'dry_run'=>'Boolean, default false; show selection without running tests'),
-                        'acceptance_result' => 'Returns job_id; poll status for state, log_tail, results summary, and bounded per-case reports. Test and host selection belongs to the playbook, not the API.'),
-                    'install' => array('action' => 'install', 'environment' => $bridgeEnvironment, 'project' => 'blacksheep-bridge only, within this instance', 'commit' => 'Required: full 40-character commit hash from successful pull'),
-                    'status' => array('action' => 'status', 'project' => 'Same project used to submit the job', 'job_id' => 'Required: 32-character job ID from pull/install')),
+                'parameters' => bridge_core_parameters($bridgeEnvironment),
                 'workflow' => array('Submit local pull; poll until succeeded',
                     'Authoring profile: test exact commit, then install. Deployment profile: install tests Bridge internally.',
                     'Poll status until succeeded'),
@@ -139,7 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     $rawDeploy = file_get_contents('php://input', false, null, 0, 786433);
     if ($rawDeploy === false || strlen($rawDeploy) > 786432) fail_bridge(413, 'Request too large');
     $deploy = json_decode($rawDeploy, true);
-    if (!is_array($deploy) || !isset($deploy['action']) || !in_array($deploy['action'], $bridgeActions, true)) {
+    if (!is_array($deploy) || !isset($deploy['action']) || !is_string($deploy['action']) || !bridge_core_allowed($instance, $deploy['action'])) {
         fail_bridge(400, 'Action is unavailable in this instance; consult discovery actions');
     }
     $result = bridge_core_dispatch($bridgeRoot, $deploy);

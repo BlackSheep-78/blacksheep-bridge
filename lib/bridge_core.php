@@ -26,3 +26,56 @@ function bridge_core_dispatch(string $root, array $payload): array {
 function bridge_core_public_info(): string {
     return 'Black Sheep Bridge MCP adapter is responding. Private Bridge tools require OAuth and authorization.';
 }
+
+function bridge_core_parameters(string $bridgeEnvironment): array { return array('projects' => array('action' => 'projects'),
+                    'files' => array('actions' => array('list','scan','read','search','write','mkdir'), 'scope' => 'Configured root; project optionally selects a registered repository. Available only when listed in actions.',
+                        'read' => array('action'=>'read','path'=>'relative/path'),
+                        'write' => array('action'=>'write','path'=>'relative/path','content'=>'UTF-8 text or base64','encoding'=>'utf-8 or base64','expected_sha256'=>'Hash returned by read; new files instead require create=true')),
+                    'git' => array('diff' => array('action'=>'diff','project'=>'registered project','paths'=>array('selected/file')),
+                        'commit' => array('action'=>'commit','paths'=>array('selected/file'),'expected_head'=>'from diff','expected_snapshot'=>'from diff','message'=>'commit message','author'=>array('name'=>'author name','email'=>'author email')),
+                        'push' => array('action'=>'push','expected_head'=>'exact commit to publish')),
+                    'clone_repository' => array('action'=>'clone_repository','project'=>'blacksheep-bridge','owner'=>'GitHub account login','name'=>'existing-repository','description'=>'Clone an existing repository into this instance repository root and register it. Returns job_id. Automatically provisions an environment-specific deploy key (read-only for deployment profile). Requires protected GitHub credential, repository admin permission and verified GitHub host key. Refuses existing folders or registrations; never configures Apache.'),
+                    'create_repository' => array('action'=>'create_repository','project'=>'blacksheep-bridge','owner'=>'GitHub account login','name'=>'new-repository','private'=>true,'description'=>'Optional description; private defaults to true. Returns job_id. Requires protected server GitHub authorization; creates repository, per-repo deploy key, clone and registration. It does not configure a website.'),
+                    'pull' => array('action' => 'pull', 'environment' => $bridgeEnvironment, 'project' => 'Registered name returned by projects'),
+                    'test' => array('action' => 'test', 'environment' => $bridgeEnvironment, 'suite' => 'internal (default) or acceptance', 'commit' => 'Required for internal tests only: full commit hash from this instance pull',
+                        'acceptance_example' => array('action'=>'test','project'=>'blacksheep-bridge','suite'=>'acceptance','playbook'=>'acceptance-tests/all-tests.json','group'=>'dev'),
+                        'acceptance_parameters' => array('playbook'=>'Repository-relative JSON file inside acceptance-tests; defaults to all-tests.json', 'group'=>'Optional named recipe from that playbook; omitted uses its default', 'include_live'=>'Boolean, default false; explicitly true to include live hosts', 'dry_run'=>'Boolean, default false; show selection without running tests'),
+                        'acceptance_result' => 'Returns job_id; poll status for state, log_tail, results summary, and bounded per-case reports. Test and host selection belongs to the playbook, not the API.'),
+                    'install' => array('action' => 'install', 'environment' => $bridgeEnvironment, 'project' => 'blacksheep-bridge only, within this instance', 'commit' => 'Required: full 40-character commit hash from successful pull'),
+                    'status' => array('action' => 'status', 'project' => 'Same project used to submit the job', 'job_id' => 'Required: 32-character job ID from pull/install')); }
+
+function bridge_core_actions(): array {
+    return ['projects','list','scan','read','search','write','mkdir','diff','commit','push','pull','clone_repository','create_repository','test','install','status'];
+}
+function bridge_core_allowed(array $instance, string $action): bool {
+    return in_array($action, bridge_core_actions(), true) && in_array($action, $instance['permissions'] ?? [], true);
+}
+function bridge_core_mcp_tools(string $root): array {
+    $tools = [];
+    foreach (['bridge_info'=>'Return non-sensitive adapter information.', 'private_ping'=>'Return synthetic authenticated data.', 'oauth_status'=>'Verify OAuth authentication.'] as $name=>$description) {
+        $tools[] = ['name'=>$name,'description'=>$description,'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]];
+    }
+    $instance = bridge_core_instance($root);
+    if ($instance && bridge_core_allowed($instance,'projects') && getenv('BRIDGE_OAUTH_ALLOW_PROJECTS')==='1') {
+        $tools[] = ['name'=>'projects','description'=>'List registered projects and supported actions (OAuth and explicit server permission required).','inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]];
+    }
+    return $tools;
+}
+function bridge_core_instance(string $root): ?array {
+    $i = json_decode(@file_get_contents($root.'/var/config/instance.json') ?: '',true);
+    if (!is_array($i) || ($i['schema_version'] ?? null)!==4 || !is_string($i['application_root'] ?? null) || realpath($i['application_root'])!==realpath($root) || !is_array($i['permissions'] ?? null)) return null;
+    return $i;
+}
+function bridge_core_mcp_call(string $root,string $name): array {
+    switch ($name) {
+        case 'bridge_info': return ['text'=>bridge_core_public_info()];
+        case 'private_ping': return ['text'=>json_encode(['private'=>true,'message'=>'Authorized'])];
+        case 'oauth_status': return ['text'=>'OAuth authentication verified'];
+        case 'projects':
+            $i=bridge_core_instance($root);
+            if (!$i || !bridge_core_allowed($i,'projects') || getenv('BRIDGE_OAUTH_ALLOW_PROJECTS')!=='1') return ['error'=>'Project discovery not authorized'];
+            $r=bridge_core_dispatch($root,['action'=>'projects']);
+            return ['text'=>json_encode($r,JSON_UNESCAPED_SLASHES),'isError'=>($r['ok']??false)!==true];
+        default: return ['error'=>'Unknown tool'];
+    }
+}

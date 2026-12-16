@@ -1,5 +1,5 @@
 <?php
-/** Minimal stateless MCP Streamable HTTP endpoint. No privileged Bridge actions. */
+/** Minimal stateless MCP Streamable HTTP endpoint. Authentication and protocol adapter for shared Bridge core. */
 require_once dirname(__DIR__) . '/lib/bridge_core.php';
 require_once dirname(__DIR__) . '/lib/oauth_guard.php';
 header('Cache-Control: no-store');
@@ -43,46 +43,18 @@ switch ($request['method']) {
         $result = (object)[];
         break;
     case 'tools/list':
-        $result = ['tools'=>[[
-            'name'=>'bridge_info',
-            'description'=>'Return non-sensitive static information about this MCP adapter. Does not access projects, files, or private Bridge data.',
-            'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]
-        ],[
-            'name'=>'private_ping',
-            'description'=>'Return synthetic data only after OAuth authentication.',
-            'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]
-        ],[
-            'name'=>'oauth_status',
-            'description'=>'Verify OAuth bearer authentication without exposing private Bridge data.',
-            'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]
-        ]]];
+        $result = ['tools'=>bridge_core_mcp_tools(dirname(__DIR__))];
         break;
     case 'tools/call':
-        if (($params['name'] ?? null) === 'private_ping') {
-            bridge_require_oauth();
-            $args = $params['arguments'] ?? [];
-            if (!is_array($args) || count($args) !== 0) mcp_error($id, -32602, 'private_ping accepts no arguments');
-            $result = ['content'=>[['type'=>'text','text'=>json_encode(['private'=>true,'message'=>'Authorized'])]]];
-            break;
-        }
-        if (($params['name'] ?? null) === 'oauth_status') {
-            $args = $params['arguments'] ?? [];
-            if (!is_array($args) || count($args) !== 0) mcp_error($id, -32602, 'oauth_status accepts no arguments');
-            bridge_require_oauth();
-            $result = ['content'=>[['type'=>'text','text'=>'OAuth authentication verified']]];
-            break;
-        }
-        if (($params['name'] ?? null) !== 'bridge_info') {
-            // Fail closed: private tools remain unavailable until a trusted
-            // authorization server and per-project permissions are wired up.
-            // Authenticate before any future private operation. No private
-            // tools are registered or enabled by this patch.
-            bridge_require_oauth();
-            mcp_error($id, -32602, 'Unknown tool');
-        }
+        $name = $params['name'] ?? null;
+        if (!is_string($name)) mcp_error($id,-32602,'Invalid tool name');
+        if ($name !== 'bridge_info') bridge_require_oauth();
         $args = $params['arguments'] ?? [];
-        if (!is_array($args) || count($args) !== 0) mcp_error($id, -32602, 'bridge_info accepts no arguments');
-        $result = ['content'=>[['type'=>'text','text'=>bridge_core_public_info()]]];
+        if (!is_array($args) || count($args)!==0) mcp_error($id,-32602,'Tool accepts no arguments');
+        $reply = bridge_core_mcp_call(dirname(__DIR__),$name);
+        if (isset($reply['error'])) mcp_error($id,-32602,$reply['error']);
+        $result = ['content'=>[['type'=>'text','text'=>$reply['text']]]];
+        if (!empty($reply['isError'])) $result['isError']=true;
         break;
     default:
         mcp_error($id, -32601, 'Method not found');
