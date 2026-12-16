@@ -8,8 +8,8 @@ Exit 1: at least one stage failed.
 import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess, getpass
 from urllib import request, parse, error
 
-SCRIPT_VERSION = "1.5.0"
-SCRIPT_BUILD = "2026-12-16-stage8-11-interactive-handshake"
+SCRIPT_VERSION = "1.6.0"
+SCRIPT_BUILD = "2026-12-16-permanent-inspection-suite"
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
@@ -27,6 +27,63 @@ def http(url, method="GET", data=None, headers=None):
     except (ValueError, UnicodeDecodeError): obj=None
     return status, hdr, obj
 
+def inspect_server():
+    """Permanent, read-only inspection suite; prints no raw logs or secrets."""
+    print("INSPECTION SUITE | READ-ONLY | NO RAW LOGS OR SECRET VALUES")
+    root=Path("/srv/dev/blacksheep-bridge")
+    handler=root/"public/oauth-authorize.php"
+    print("[INSPECT 01] DEV handler exists:", "YES" if handler.is_file() else "NO")
+    if handler.is_file():
+        source=handler.read_text(encoding="utf-8",errors="replace")
+        print("[INSPECT 02] Privacy-safe denial marker:",
+              "PRESENT" if "bridge_oauth_denied" in source else "ABSENT")
+        print("[INSPECT 03] Account denial branch:",
+              "PRESENT" if "Account not authorized" in source else "ABSENT")
+    try:
+        proc=subprocess.run(["apache2ctl","-S"],capture_output=True,text=True,timeout=12)
+        lines=(proc.stdout+"\\n"+proc.stderr).splitlines()
+        matches=[line for line in lines if "dev.bridge.blacksheep-node-c04fe.com" in line]
+        print("[INSPECT 04] Apache DEV virtual host:", "FOUND" if matches else "NOT FOUND",
+              "| entries:",len(matches),"| apache2ctl exit:",proc.returncode)
+    except (OSError,subprocess.TimeoutExpired):
+        print("[INSPECT 04] Apache virtual-host check: UNAVAILABLE")
+    confdirs=[Path("/etc/apache2/sites-enabled"),Path("/etc/apache2/conf-enabled")]
+    directives=("DocumentRoot","ErrorLog","CustomLog","Alias","AliasMatch","RewriteRule","ServerName","SetHandler")
+    matches=[]
+    for directory in confdirs:
+        if not directory.is_dir(): continue
+        for file in directory.iterdir():
+            if not file.is_file(): continue
+            try: lines=file.read_text(encoding="utf-8",errors="replace").splitlines()
+            except OSError: continue
+            for number,line in enumerate(lines,1):
+                clean=line.strip()
+                if clean.startswith("#"): continue
+                name=clean.split(None,1)[0] if clean.split() else ""
+                if name in directives and ("bridge" in clean.lower() or "oauth" in clean.lower()):
+                    # Never print raw directive arguments; filenames and counts only.
+                    matches.append((file.name,number,name))
+    print("[INSPECT 05] Relevant Apache directives:",len(matches))
+    for file,line,name in matches[:30]:
+        print("  ",file,"line",line,"directive",name,"(value suppressed)")
+    logs=[Path("/var/log/apache2"),Path("/var/log/php")]
+    inspected=0; matched=0
+    for folder in logs:
+        if not folder.is_dir(): continue
+        for file in folder.iterdir():
+            if not file.is_file() or not (file.name.endswith(".log") or "error" in file.name): continue
+            try:
+                if file.stat().st_size>30_000_000: continue
+                with file.open("r",encoding="utf-8",errors="replace") as handle:
+                    for line in handle:
+                        if "bridge_oauth_denied" in line: matched+=1
+                inspected+=1
+            except OSError: pass
+    print("[INSPECT 06] Log files inspected:",inspected,
+          "| denial markers:",matched,"(no log contents printed)")
+    print("INSPECTION COMPLETE. No server settings or files were changed.")
+    return 0
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base",default=DEFAULT_BASE)
@@ -36,7 +93,11 @@ def main():
     ap.add_argument("--probe-docroot",default="/srv/dev/blacksheep-bridge/public",help="Apache DocumentRoot for the DEV virtual host")
     ap.add_argument("--no-runtime-probe",action="store_true",help="Skip temporary Apache/PHP probe")
     ap.add_argument("--interactive",action="store_true",help="Run browser-based Google consent, code exchange and authenticated MCP test")
+    ap.add_argument("--inspect",action="store_true",help="Run permanent read-only Apache, handler and log inspections without OAuth login")
     args=ap.parse_args()
+    if args.inspect:
+        print(f"SCRIPT VERSION: {SCRIPT_VERSION} | BUILD: {SCRIPT_BUILD}")
+        return inspect_server()
     base=args.base.rstrip("/")
     if parse.urlsplit(base).scheme!="https": ap.error("--base must use HTTPS")
     results=[]
