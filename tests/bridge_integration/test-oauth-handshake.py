@@ -153,21 +153,45 @@ echo json_encode($out);
             with os.fdopen(fd,"w") as f: f.write(php)
             # curl connects to 127.0.0.1 while retaining the real hostname
             # for TLS verification and virtual-host routing.
+            marker="BRIDGE_DIAG_STATUS_"+secrets.token_hex(8)
             proc=subprocess.run(
                 ["curl","--silent","--show-error","--max-time","12",
                  "--resolve",f"{host}:443:127.0.0.1",
                  "--header",f"X-Bridge-Diag: {token}",
-                 "--write-out","\\n%{http_code}",
+                 "--write-out",f"\\n{marker}:%{{http_code}}:%{{content_type}}",
                  base+"/"+filename],
                 capture_output=True,text=True,timeout=16)
             if proc.returncode:
-                raise RuntimeError("Local HTTPS probe failed")
-            raw,code=proc.stdout.rsplit("\\n",1)
+                print("[INFO] 06c curl exit code:",proc.returncode)
+                raise RuntimeError("Local HTTPS probe transport failure")
+            boundary="\\n"+marker+":"
+            if boundary not in proc.stdout:
+                raise ValueError("Missing curl status delimiter")
+            raw,meta=proc.stdout.rsplit(boundary,1)
+            parts=meta.split(":",1)
+            if len(parts)!=2:
+                raise ValueError("Malformed curl status metadata")
+            code,content_type=parts
+            safe_type=content_type.split(";",1)[0].strip().lower()
+            print("[INFO] 06c HTTP status:",code if code.isdigit() else "invalid")
+            print("[INFO] 06c Content type:",safe_type if safe_type in
+                  ("application/json","text/html","text/plain","application/octet-stream")
+                  else "other-or-unspecified")
             if code!="200":
-                raise RuntimeError("Local HTTPS probe returned non-200 status")
-            data=json.loads(raw)
-            if not isinstance(data,dict) or set(data)!=set(names) or any(type(v) is not bool for v in data.values()):
-                raise ValueError("Unexpected PHP probe response")
+                raise RuntimeError("Unexpected HTTP status")
+            try:
+                data=json.loads(raw)
+                print("[INFO] 06c Valid JSON: YES")
+            except (ValueError,UnicodeError):
+                print("[INFO] 06c Valid JSON: NO")
+                raise ValueError("Response is not JSON")
+            expected=set(names)
+            actual=set(data) if isinstance(data,dict) else set()
+            print("[INFO] 06c JSON object:", "YES" if isinstance(data,dict) else "NO")
+            print("[INFO] 06c Expected field count:",len(expected & actual),"/",len(expected))
+            print("[INFO] 06c Unexpected field count:",len(actual-expected))
+            if not isinstance(data,dict) or actual!=expected or any(type(v) is not bool for v in data.values()):
+                raise ValueError("Response JSON schema mismatch")
             for key in names:
                 print("[INFO] 06c Apache/PHP runtime",key,":","SET" if data[key] else "MISSING")
             missing=sum(not data[key] for key in names)
