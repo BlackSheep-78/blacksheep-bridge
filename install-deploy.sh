@@ -14,7 +14,7 @@ while (($#)); do
  esac
 done
 [[ "$PROFILE" == authoring || "$PROFILE" == deployment ]] || { echo "Supply --profile authoring or deployment"; exit 1; }
-[[ "$ENVIRONMENT" =~ ^[a-z][a-z0-9-]*$ && -n "$API_URL" ]] || { echo 'Supply --environment NAME --url http://HOST/PATH'; exit 1; }
+[[ "$ENVIRONMENT" =~ ^[a-z][a-z0-9-]*$ && -n "$API_URL" ]] || { echo 'Supply --environment NAME --url https://HOST/PATH'; exit 1; }
 [[ ! -f /etc/blacksheep-bridge/paths.env ]] || source /etc/blacksheep-bridge/paths.env
 export BLACKSHEEP_SECRETS_ROOT=${BLACKSHEEP_SECRETS_ROOT:-/srv/secrets}
 install -d -o root -g root -m 0755 "$SOURCE/var" "$SOURCE/var/run"
@@ -29,8 +29,8 @@ import sys as _sys
 _sys.path.insert(0,str(source/'services'))
 from deploy_manager import AUTHORING_ACTIONS,DEPLOYMENT_ACTIONS
 permissions=list(AUTHORING_ACTIONS if profile=='authoring' else DEPLOYMENT_ACTIONS)
-if parsed.scheme!='http' or not parsed.hostname or parsed.port not in (None,80) or parsed.username or parsed.password or parsed.query or parsed.fragment:
- raise SystemExit('Use an HTTP URL without credentials, query, fragment or custom port; HTTPS is configured separately')
+if parsed.scheme not in ('http','https') or not parsed.hostname or parsed.port not in (None,80,443) or parsed.username or parsed.password or parsed.query or parsed.fragment:
+ raise SystemExit('Use an HTTP or HTTPS URL without credentials, query, fragment or unsupported port')
 if not re.fullmatch(r'[a-zA-Z0-9.-]+',parsed.hostname) or not re.fullmatch(r'/[a-zA-Z0-9/_-]*',parsed.path or '/'):
  raise SystemExit('Invalid hostname or path')
 def git(path,*args):
