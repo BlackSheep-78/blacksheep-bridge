@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Read-only, verbose Black Sheep Bridge OAuth diagnostic. Python 3 stdlib only.
+Never prints tokens, authorization codes, cookies, client secrets, or full redirect URLs.
+Exit 0: automated stages passed (interactive stages may be BLOCKED).
+Exit 1: at least one stage failed.
+"""
+import argparse, base64, hashlib, json, os, secrets, sys, time
+from urllib import request, parse, error
+
+DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
+class NoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs): return None
+
+def http(url, method="GET", data=None, headers=None):
+    req = request.Request(url, data=data, headers=headers or {}, method=method)
+    try: resp = request.build_opener(NoRedirect).open(req, timeout=15)
+    except error.HTTPError as exc: resp = exc
+    with resp:
+        raw = resp.read(65537)
+        status = resp.status
+        hdr = resp.headers
+    if len(raw)>65536: raise ValueError("response exceeds 64 KiB")
+    try: obj=json.loads(raw)
+    except (ValueError, UnicodeDecodeError): obj=None
+    return status, hdr, obj
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--base",default=DEFAULT_BASE)
+    ap.add_argument("--client-id",help="Existing registered Bridge OAuth client ID (not Google client ID)")
+    ap.add_argument("--redirect-uri",help="Existing registered HTTPS redirect URI")
+    ap.add_argument("--check-local-env",action="store_true",help="Check this process's environment only; not Apache's environment")
+    args=ap.parse_args()
+    base=args.base.rstrip("/")
+    if parse.urlsplit(base).scheme!="https": ap.error("--base must use HTTPS")
+    results=[]
+    print("BLACK SHEEP BRIDGE | VERBOSE OAUTH HANDSHAKE DIAGNOSTIC")
+    print("Target:",parse.urlsplit(base).hostname,"| mode: read-only | secrets: suppressed")
+    def stage(name, fn, dependency=True):
+        t=time.monotonic()
+        if not dependency:
+            results.append(("BLOCKED",name,"Prerequisite not satisfied",None)); print(f"[BLOCKED] {name}: prerequisite not satisfied"); return None
+        try:
+            status,detail,value=fn()
+            elapsed=round((time.monotonic()-t)*1000)
+            results.append((status,name,detail,elapsed))
+            print(f"[{status}] {name} ({elapsed} ms): {detail}")
+            return value if status=="PASS" else None
+        except Exception as exc:
+            # Never print arbitrary exception strings, which could contain URLs or credentials.
+            results.append(("FAIL",name,"Exception type: "+type(exc).__name__,None))
+            print(f"[FAIL] {name}: {type(exc).__name__} (details suppressed for safety)")
+            return None
+    def resource():
+        code,_,obj=http(base+"/.well-known/oauth-protected-resource")
+        ok=code==200 and isinstance(obj,dict) and obj.get("resource")==base+"/mcp" and base in obj.get("authorization_servers",[])
+        return ("PASS" if ok else "FAIL",f"HTTP {code}; resource and issuer {'match' if ok else 'mismatch'}",obj)
+    res=stage("01 Protected resource discovery",resource)
+    def metadata():
+        code,_,obj=http(base+"/.well-known/oauth-authorization-server")
+        ok=code==200 and isinstance(obj,dict) and obj.get("issuer")==base and obj.get("authorization_endpoint")==base+"/oauth/authorize" and obj.get("token_endpoint")==base+"/oauth/token" and "S256" in obj.get("code_challenge_methods_supported",[])
+        return ("PASS" if ok else "FAIL",f"HTTP {code}; issuer/endpoints/PKCE {'valid' if ok else 'invalid'}",obj)
+    meta=stage("02 Authorization server discovery",metadata, bool(res))
+    def rpc(method,params=None):
+        body=json.dumps({"jsonrpc":"2.0","id":1,"method":method,"params":params or {}}).encode()
+        return http(base+"/mcp","POST",body,{"Content-Type":"application/json","Accept":"application/json, text/event-stream"})
+    def initialize():
+        code,_,obj=rpc("initialize",{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"bridge-verbose-diagnostic","version":"1"}})
+        ok=code==200 and isinstance(obj,dict) and "serverInfo" in obj.get("result",{})
+        return ("PASS" if ok else "FAIL",f"HTTP {code}; MCP initialize {'accepted' if ok else 'not accepted'}",obj)
+    init=stage("03 MCP initialization",initialize)
+    def tools():
+        code,_,obj=rpc("tools/list")
+        names=[x.get("name") for x in obj.get("result",{}).get("tools",[])] if isinstance(obj,dict) else []
+        ok=code==200 and "oauth_status" in names
+        return ("PASS" if ok else "FAIL",f"HTTP {code}; oauth_status {'advertised' if ok else 'not advertised'}",obj)
+    listed=stage("04 MCP tools/list",tools,bool(init))
+    def unauth():
+        code,hdr,_=rpc("tools/call",{"name":"oauth_status","arguments":{}})
+        ok=code==401 and "Bearer" in hdr.get("WWW-Authenticate","")
+        return ("PASS" if ok else "FAIL",f"HTTP {code}; Bearer challenge {'present' if ok else 'absent'}",True)
+    stage("05 Unauthorized access protection",unauth,bool(listed))
+    names=("BRIDGE_GOOGLE_CLIENT_ID","BRIDGE_GOOGLE_CLIENT_SECRET","BRIDGE_GOOGLE_CALLBACK_URL","BRIDGE_OAUTH_CLIENT_ID","BRIDGE_OAUTH_ALLOWED_EMAIL")
+    if args.check_local_env:
+        for key in names:
+            print("[INFO] LOCAL process env",key,":","SET" if os.environ.get(key) else "MISSING")
+        print("[INFO] These results DO NOT establish what Apache/PHP receives.")
+    else:
+        print("[BLOCKED] 06 Apache OAuth configuration: cannot inspect remote PHP environment via public endpoints")
+        results.append(("BLOCKED","06 Apache OAuth configuration","Requires safe server-side diagnostic",None))
+    if not (args.client_id and args.redirect_uri):
+        print("[BLOCKED] 07 Authorization redirect: existing registered Bridge client ID and HTTPS redirect URI required")
+        results.append(("BLOCKED","07 Authorization redirect","Registered client parameters not supplied",None))
+    else:
+        uri=parse.urlsplit(args.redirect_uri)
+        if uri.scheme!="https" or not uri.hostname or uri.username or uri.password or uri.fragment:
+            print("[FAIL] 07 Authorization redirect: invalid HTTPS redirect URI")
+            results.append(("FAIL","07 Authorization redirect","Invalid redirect URI",None))
+        elif not meta:
+            stage("07 Authorization redirect",lambda:None,False)
+        else:
+            verifier=secrets.token_urlsafe(48)
+            challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+            query=parse.urlencode({"response_type":"code","client_id":args.client_id,"redirect_uri":args.redirect_uri,"code_challenge":challenge,"code_challenge_method":"S256","state":secrets.token_urlsafe(32)})
+            def authorization():
+                code,hdr,_=http(base+"/oauth/authorize?"+query)
+                loc=parse.urlsplit(hdr.get("Location",""))
+                ok=code in (302,303) and loc.scheme=="https" and loc.hostname=="accounts.google.com"
+                return ("PASS" if ok else "FAIL",f"HTTP {code}; redirect destination host={loc.hostname or 'none'}; expected accounts.google.com",True)
+            stage("07 Authorization redirect",authorization)
+    for n in ("08 Google user consent","09 Authorization code callback/state","10 PKCE token exchange","11 Authenticated MCP tool call"):
+        print("[BLOCKED]",n+": requires browser consent and a valid one-time authorization code; no credentials are requested by this script")
+        results.append(("BLOCKED",n,"Interactive authorization required",None))
+    failures=[r for r in results if r[0]=="FAIL"]
+    print("\\nSUMMARY: PASS",sum(r[0]=="PASS" for r in results),"FAIL",len(failures),"BLOCKED",sum(r[0]=="BLOCKED" for r in results))
+    if failures: print("FIRST FAILURE:",failures[0][1],"-",failures[0][2])
+    else: print("FIRST FAILURE: none in executed stages; BLOCKED stages are not verified")
+    return 1 if failures else 0
+
+if __name__=="__main__": sys.exit(main())
