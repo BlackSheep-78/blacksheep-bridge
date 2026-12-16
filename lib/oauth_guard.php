@@ -5,7 +5,13 @@ require_once __DIR__ . '/oauth_store.php';
 function bridge_require_oauth(): array {
     header('Cache-Control: no-store');
     $header = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    // DEV-only diagnostic. Never log bearer tokens or full headers.
+    $diagnostic = getenv('BRIDGE_OAUTH_EMAIL_DIAGNOSTIC') === '1';
+    if ($diagnostic) {
+        error_log('Bridge OAuth guard: authorization_header=' . ($header === '' ? 'missing' : 'present'));
+    }
     if (!preg_match('/^Bearer ([A-Za-z0-9_-]{20,256})$/D', $header, $m)) {
+        if ($diagnostic) error_log('Bridge OAuth guard: bearer_format_invalid');
         bridge_oauth_deny();
     }
     try {
@@ -17,9 +23,16 @@ function bridge_require_oauth(): array {
         echo json_encode(['error' => 'temporarily_unavailable']);
         exit;
     }
-    if (!$identity) bridge_oauth_deny();
+    if (!$identity) {
+        if ($diagnostic) error_log('Bridge OAuth guard: token_not_found_or_expired');
+        bridge_oauth_deny();
+    }
     $allowedClient = getenv('BRIDGE_OAUTH_CLIENT_ID');
-    if (!$allowedClient || !hash_equals($allowedClient, (string)$identity['client_id'])) bridge_oauth_deny();
+    if (!$allowedClient || !hash_equals($allowedClient, (string)$identity['client_id'])) {
+        if ($diagnostic) error_log('Bridge OAuth guard: client_id_mismatch');
+        bridge_oauth_deny();
+    }
+    if ($diagnostic) error_log('Bridge OAuth guard: authenticated');
     return $identity;
 }
 function bridge_oauth_deny(): never {
