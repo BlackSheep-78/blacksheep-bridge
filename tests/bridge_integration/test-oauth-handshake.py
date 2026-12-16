@@ -4,7 +4,7 @@ Never prints tokens, authorization codes, cookies, client secrets, or full redir
 Exit 0: automated stages passed (interactive stages may be BLOCKED).
 Exit 1: at least one stage failed.
 """
-import argparse, base64, hashlib, json, os, secrets, sys, time
+import argparse, base64, hashlib, json, os, secrets, sys, time, subprocess
 from urllib import request, parse, error
 
 DEFAULT_BASE = "https://dev.bridge.blacksheep-node-c04fe.com"
@@ -81,13 +81,39 @@ def main():
         return ("PASS" if ok else "FAIL",f"HTTP {code}; Bearer challenge {'present' if ok else 'absent'}",True)
     stage("05 Unauthorized access protection",unauth,bool(listed))
     names=("BRIDGE_GOOGLE_CLIENT_ID","BRIDGE_GOOGLE_CLIENT_SECRET","BRIDGE_GOOGLE_CALLBACK_URL","BRIDGE_OAUTH_CLIENT_ID","BRIDGE_OAUTH_ALLOWED_EMAIL")
-    if args.check_local_env:
-        for key in names:
-            print("[INFO] LOCAL process env",key,":","SET" if os.environ.get(key) else "MISSING")
-        print("[INFO] These results DO NOT establish what Apache/PHP receives.")
+    print("[INFO] 06 OAuth configuration subchecks (names only; no values)")
+    for key in names:
+        print("[INFO] 06a PHP CLI env",key,":","SET" if os.environ.get(key) else "MISSING")
+    print("[INFO] 06a is the SSH/Python process environment, NOT Apache's PHP environment.")
+    # Apache's SetEnv directives are configuration, not inherited CLI environment.
+    # Scan for setting NAMES only; never print lines, paths, values, or secrets.
+    config_files=[]
+    for root in ("/etc/apache2/sites-enabled","/etc/apache2/conf-enabled"):
+        if os.path.isdir(root):
+            for directory,_,files in os.walk(root):
+                for filename in files:
+                    config_files.append(os.path.join(directory,filename))
+    if not config_files:
+        print("[BLOCKED] 06b Apache configuration: config directories unavailable")
+        results.append(("BLOCKED","06b Apache configuration","Config directories unavailable",None))
     else:
-        print("[BLOCKED] 06 Apache OAuth configuration: cannot inspect remote PHP environment via public endpoints")
-        results.append(("BLOCKED","06 Apache OAuth configuration","Requires safe server-side diagnostic",None))
+        found=set()
+        unreadable=0
+        for filename in config_files:
+            try:
+                with open(filename,"r",encoding="utf-8",errors="replace") as f:
+                    for line in f:
+                        stripped=line.lstrip()
+                        if stripped.startswith("#"): continue
+                        for key in names:
+                            if key in line: found.add(key)
+            except (OSError,UnicodeError): unreadable+=1
+        for key in names:
+            print("[INFO] 06b Apache config reference",key,":","FOUND" if key in found else "NOT FOUND")
+        print("[INFO] 06b scanned",len(config_files),"files; unreadable",unreadable,
+              "| a reference is NOT proof the variable reaches PHP.")
+    print("[BLOCKED] 06c Apache/PHP runtime env: needs a safe, temporary server-side PHP probe; CLI and static config cannot verify it")
+    results.append(("BLOCKED","06c Apache/PHP runtime env","Web-request runtime not inspected",None))
     if not (args.client_id and args.redirect_uri):
         print("[BLOCKED] 07 Authorization redirect: existing registered Bridge client ID and HTTPS redirect URI required")
         results.append(("BLOCKED","07 Authorization redirect","Registered client parameters not supplied",None))
