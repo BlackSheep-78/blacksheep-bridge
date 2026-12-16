@@ -1,10 +1,10 @@
 """MCP-AUTH-0006: Verify DEV OAuth authorization redirects to Google with PKCE S256."""
 import base64
 import hashlib
-import os
 import secrets
 import unittest
 from urllib import error, parse, request
+from mcp_auth_0007 import CONFIG, EXPECTED_CLIENT, EXPECTED_CALLBACK, KEYS, read_config
 
 class NoRedirect(request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -14,10 +14,15 @@ class Test(unittest.TestCase):
     url = 'https://dev.bridge.blacksheep-node-c04fe.com'
 
     def test_check(self):
-        client_id = os.environ.get('BRIDGE_OAUTH_CLIENT_ID', '').strip()
-        redirect_uri = os.environ.get('BRIDGE_OAUTH_TEST_REDIRECT_URI', '').strip()
-        if not client_id or not redirect_uri:
-            self.skipTest('Set BRIDGE_OAUTH_CLIENT_ID and BRIDGE_OAUTH_TEST_REDIRECT_URI for registered DEV test client')
+        try:
+            values = read_config(CONFIG)
+        except (OSError, ValueError) as exc:
+            self.fail('Cannot read DEV OAuth configuration: ' + type(exc).__name__)
+        client_id = values.get(KEYS[0], '')
+        self.assertTrue(client_id == EXPECTED_CLIENT, 'Unexpected DEV OAuth client ID')
+        callbacks = [uri.strip() for uri in values.get(KEYS[1], '').split(',')]
+        self.assertIn(EXPECTED_CALLBACK, callbacks, 'Expected DEV callback is not allowlisted')
+        redirect_uri = EXPECTED_CALLBACK
         base = self.url.rstrip('/')
         self.assertEqual(parse.urlsplit(base).scheme, 'https')
         callback = parse.urlsplit(redirect_uri)
