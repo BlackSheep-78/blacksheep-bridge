@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/tools_manifest.php';
 /**
  * Shared Bridge application transport. Both REST and MCP adapters may call
  * this function only AFTER their own authentication and authorization checks.
@@ -56,6 +57,14 @@ function bridge_core_mcp_tools(string $root): array {
         $tools[] = ['name'=>$name,'description'=>$description,'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]];
     }
     foreach (bridge_core_actions() as $action) {
+        if ($action === 'projects') {
+            $definition = bridge_manifest_projects($root);
+            if ($definition['x-bridge']['enabled'] && in_array('mcp', $definition['x-bridge']['transports'], true)) {
+                unset($definition['x-bridge']);
+                $tools[] = $definition;
+            }
+            continue;
+        }
         $tools[] = ['name'=>$action,'description'=>'Bridge action: '.$action.'. OAuth and server authorization required. Arguments follow the Bridge API; instance permissions apply.', 'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>true]];
     }
     return $tools;
@@ -65,7 +74,7 @@ function bridge_core_instance(string $root): ?array {
     if (!is_array($i) || ($i['schema_version'] ?? null)!==4 || !is_string($i['application_root'] ?? null) || realpath($i['application_root'])!==realpath($root) || !is_array($i['permissions'] ?? null)) return null;
     return $i;
 }
-function bridge_core_mcp_call(string $root,string $name,array $args=[]): array {
+function bridge_core_mcp_call(string $root,string $name,array $args=[],?array $identity=null): array {
     if (in_array($name,['bridge_info','private_ping','oauth_status'],true)) {
         if ($args !== []) return ['error'=>'Tool accepts no arguments'];
         return match($name) {
@@ -77,8 +86,12 @@ function bridge_core_mcp_call(string $root,string $name,array $args=[]): array {
     if (!in_array($name,bridge_core_actions(),true)) return ['error'=>'Unknown tool'];
     $i=bridge_core_instance($root);
     if (!$i || !bridge_core_allowed($i,$name)) return ['error'=>'Action not authorized'];
-    // Instance permissions remain authoritative. Explicitly opt in to OAuth execution.
-    if (getenv('BRIDGE_OAUTH_ALLOW_ACTIONS')!=='1' && !($name==='projects' && getenv('BRIDGE_OAUTH_ALLOW_PROJECTS')==='1')) return ['error'=>'OAuth Bridge execution not enabled'];
+    if ($name === 'projects') {
+        $r = bridge_manifest_execute_projects($root, $args, 'mcp', $i, $identity);
+        return ['text'=>json_encode($r,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'isError'=>($r['ok']??false)!==true];
+    }
+    // Unmigrated tools retain their existing execution gate.
+    if (getenv('BRIDGE_OAUTH_ALLOW_ACTIONS')!=='1') return ['error'=>'OAuth Bridge execution not enabled'];
     if (array_key_exists('action',$args)) return ['error'=>'Action is selected by tool name'];
     if (isset($args['environment']) && $args['environment']!==($i['environment']??null)) return ['error'=>'Environment mismatch'];
     $r=bridge_core_dispatch($root,['action'=>$name]+$args);

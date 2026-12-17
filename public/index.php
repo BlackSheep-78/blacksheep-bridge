@@ -25,6 +25,16 @@ function bridge_respond($response) {
         if (!in_array('read', $bridgeActions, true)) unset($response['requests'][2]['parameters']['files']);
         if (!in_array('diff', $bridgeActions, true)) unset($response['requests'][2]['parameters']['git']);
     }
+    if (isset($response['requests'][2]['parameters']['projects'])) {
+        if (in_array('projects', $bridgeActions, true)) {
+            $definition = bridge_manifest_projects(dirname(__DIR__));
+            $response['requests'][2]['parameters']['projects'] = [
+                'action'=>'projects', 'description'=>$definition['description'], 'inputSchema'=>$definition['inputSchema']
+            ];
+        } else {
+            unset($response['requests'][2]['parameters']['projects']);
+        }
+    }
     if (isset($response['requests']) && empty($instance['allow_diagnostic_commands'])) {
         unset($response['requests'][1]);
         $response['requests'] = array_values($response['requests']);
@@ -50,6 +60,14 @@ if (!is_string($bridgeView) || !in_array($bridgeView, array('json', 'html'), tru
 $allowHttpDeployment = !empty($instance['allow_http_deployment']);
 $bridgeTests = array('php', 'socket', 'chain', 'ping', 'status', 'echo');
 $bridgeActions = isset($instance['permissions']) && is_array($instance['permissions']) ? $instance['permissions'] : array();
+try {
+    $projectsDefinition = bridge_manifest_projects($bridgeRoot);
+    if (!$projectsDefinition['x-bridge']['enabled'] || !in_array('rest', $projectsDefinition['x-bridge']['transports'], true)) {
+        $bridgeActions = array_values(array_diff($bridgeActions, ['projects']));
+    }
+} catch (RuntimeException $e) {
+    $bridgeActions = array_values(array_diff($bridgeActions, ['projects']));
+}
 $bridgeCommands = array('pwd', 'whoami', 'uname -s', 'python3 --version');
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
     header('Content-Type: application/json; charset=utf-8');
@@ -127,7 +145,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     if (!is_array($deploy) || !isset($deploy['action']) || !is_string($deploy['action']) || !bridge_core_allowed($instance, $deploy['action'])) {
         fail_bridge(400, 'Action is unavailable in this instance; consult discovery actions');
     }
-    $result = bridge_core_dispatch($bridgeRoot, $deploy);
+    if ($deploy['action'] === 'projects') {
+        $args = $deploy;
+        unset($args['action']);
+        // This principal is constructed only after validating the protected deployment token.
+        $result = bridge_manifest_execute_projects($bridgeRoot, $args, 'rest', $instance, ['deployment_token_validated'=>true]);
+    } else {
+        $result = bridge_core_dispatch($bridgeRoot, $deploy);
+    }
     if (isset($result['_http'])) {
         $status = $result['_http'];
         unset($result['_http']);

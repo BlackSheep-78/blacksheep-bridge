@@ -32,7 +32,7 @@ if [[ "$API_SCHEME" == https ]]; then
  python3 "$TLS_HELPER" --mode check --host "$API_HOST" --source "$SOURCE" --secrets "$SECRETS_ROOT" --backup "$SOURCE/var/backups"
 fi
 SERVICE="blacksheep-bridge-$ENVIRONMENT"
-for f in public/index.php public/mcp.php public/oauth-authorize.php public/oauth-token.php public/oauth-metadata.php public/oauth-protected-resource-metadata.php lib/oauth_store.php lib/oauth_pkce.php lib/oauth_guard.php lib/bridge_core.php templates/response.php services/diagnostic_service.py services/file_access.py deploy/blacksheep-bridge.service; do
+for f in public/index.php public/mcp.php public/oauth-authorize.php public/oauth-token.php public/oauth-metadata.php public/oauth-protected-resource-metadata.php lib/oauth_store.php lib/oauth_pkce.php lib/oauth_guard.php lib/bridge_core.php lib/tools_manifest.php tools.manifest.json tools.manifest.schema.json templates/response.php services/diagnostic_service.py services/file_access.py deploy/blacksheep-bridge.service; do
   [[ -f "$SOURCE/$f" && ! -L "$SOURCE/$f" ]] || { echo "Missing or unexpected file: $f"; exit 1; }
 done
 [[ ! -L "$SOURCE/var" ]]
@@ -42,6 +42,8 @@ php -l "$SOURCE/public/index.php"
 php -l "$SOURCE/public/mcp.php"
 for f in public/oauth-authorize.php public/oauth-token.php public/oauth-metadata.php public/oauth-protected-resource-metadata.php lib/oauth_store.php lib/oauth_pkce.php lib/oauth_guard.php; do php -l "$SOURCE/$f"; done
 php -l "$SOURCE/lib/bridge_core.php"
+php -l "$SOURCE/lib/tools_manifest.php"
+php -r 'require $argv[1]."/lib/tools_manifest.php"; bridge_manifest_projects($argv[1]);' "$SOURCE"
 php -l "$SOURCE/templates/response.php"
 python3 - "$SOURCE/services/diagnostic_service.py" <<'PY'
 import ast,sys

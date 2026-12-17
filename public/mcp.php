@@ -43,15 +43,19 @@ switch ($request['method']) {
         $result = (object)[];
         break;
     case 'tools/list':
-        $result = ['tools'=>bridge_core_mcp_tools(dirname(__DIR__))];
+        try {
+            $result = ['tools'=>bridge_core_mcp_tools(dirname(__DIR__))];
+        } catch (RuntimeException $e) {
+            mcp_error($id, -32603, 'Tool manifest unavailable', 503);
+        }
         break;
     case 'tools/call':
         $name = $params['name'] ?? null;
         if (!is_string($name)) mcp_error($id,-32602,'Invalid tool name');
-        if ($name !== 'bridge_info') bridge_require_oauth();
+        $identity = $name !== 'bridge_info' ? bridge_require_oauth() : null;
         $args = $params['arguments'] ?? [];
         if (!is_array($args) || ($args !== [] && array_is_list($args))) mcp_error($id,-32602,'Invalid tool arguments');
-        $reply = bridge_core_mcp_call(dirname(__DIR__),$name,$args);
+        $reply = bridge_core_mcp_call(dirname(__DIR__),$name,$args,$identity);
         if (isset($reply['error'])) mcp_error($id,-32602,$reply['error']);
         $result = ['content'=>[['type'=>'text','text'=>$reply['text']]]];
         if (!empty($reply['isError'])) $result['isError']=true;

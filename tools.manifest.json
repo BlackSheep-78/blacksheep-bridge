@@ -1,0 +1,35 @@
+{
+  "$schema": "./tools.manifest.schema.json",
+  "manifestVersion": 1,
+  "tools": [
+    {
+      "name": "projects",
+      "description": "List Git repositories registered on this Bridge server. Authentication and instance permissions are required.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "environment": {
+            "type": "string",
+            "description": "Optional environment; must match this Bridge instance."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "x-bridge": {
+        "enabled": true,
+        "handler": "projects",
+        "transports": [
+          "mcp",
+          "rest"
+        ],
+        "authorization": "owner"
+      }
+    }
+  ]
+}
