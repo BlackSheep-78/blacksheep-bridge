@@ -14,7 +14,30 @@ function bridge_manifest_handler_arguments(): array {
             'offset' => ['type' => 'integer', 'minimum' => 0],
             'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 500],
         ],
+        'read' => [
+            'project' => ['type' => 'string'],
+            'path' => ['type' => 'string', 'minLength' => 1],
+            'environment' => ['type' => 'string'],
+        ],
+        'write' => [
+            'project' => ['type' => 'string'],
+            'path' => ['type' => 'string', 'minLength' => 1],
+            'environment' => ['type' => 'string'],
+            'content' => ['type' => 'string'],
+            'encoding' => ['type' => 'string', 'enum' => ['utf-8', 'base64']],
+            'expected_sha256' => ['type' => 'string', 'pattern' => '^[0-9a-f]{64}$'],
+            'create' => ['type' => 'boolean'],
+        ],
     ];
+}
+
+/** Required fields are fixed by the handler, not selectable by a manifest. */
+function bridge_manifest_required_arguments(string $name): array {
+    return match ($name) {
+        'read' => ['path'],
+        'write' => ['path', 'content'],
+        default => [],
+    };
 }
 
 function bridge_manifest_managed(string $name): bool {
@@ -47,7 +70,7 @@ function bridge_manifest_tools(string $root): array {
             $name = $entry->name;
             $schema = $entry->inputSchema ?? null;
             if (!($schema instanceof stdClass) ||
-                array_diff(array_keys((array)$schema), ['type','properties','additionalProperties']) ||
+                array_diff(array_keys((array)$schema), ['type','properties','additionalProperties','required']) ||
                 ($schema->type ?? null) !== 'object' ||
                 ($schema->additionalProperties ?? null) !== false ||
                 !(($schema->properties ?? null) instanceof stdClass)) {
@@ -56,6 +79,14 @@ function bridge_manifest_tools(string $root): array {
             $properties = (array)$schema->properties;
             $keys = array_keys($properties);
             $expected = $allowed[$name];
+            $requiredKeys = bridge_manifest_required_arguments($name);
+            $manifestRequired = property_exists($schema, 'required') ? $schema->required : [];
+            if (!is_array($manifestRequired) || !array_is_list($manifestRequired) ||
+                count($manifestRequired) !== count($requiredKeys)) throw new RuntimeException();
+            foreach ($manifestRequired as $field) if (!is_string($field)) throw new RuntimeException();
+            sort($manifestRequired);
+            sort($requiredKeys);
+            if ($manifestRequired !== $requiredKeys) throw new RuntimeException();
             if (array_diff($keys, array_keys($expected)) ||
                 array_diff(array_keys($expected), $keys)) throw new RuntimeException();
             foreach ($properties as $key => $property) {
@@ -89,6 +120,13 @@ function bridge_manifest_tools(string $root): array {
             }
             if (property_exists($entry, 'annotations') && !($entry->annotations instanceof stdClass)) {
                 throw new RuntimeException();
+            }
+            // A modifying tool must never advertise itself as read-only or idempotent.
+            if ($name === 'write') {
+                $hints = $entry->annotations ?? null;
+                if (!($hints instanceof stdClass) || ($hints->readOnlyHint ?? null) !== false ||
+                    ($hints->destructiveHint ?? null) !== true || ($hints->idempotentHint ?? null) !== false ||
+                    ($hints->openWorldHint ?? null) !== false) throw new RuntimeException();
             }
             // Preserve the array-based PHP API and object-valued JSON wire properties.
             $tool = (array)$entry;
@@ -135,17 +173,31 @@ function bridge_manifest_execute(string $root, string $name, array $args, string
         : $transport === 'rest' && ($principal['deployment_token_validated'] ?? false) === true;
     if (!$authorized) return ['ok'=>false,'error'=>'Action not authorized','_http'=>403];
     $properties = bridge_manifest_handler_arguments()[$name];
+    foreach (bridge_manifest_required_arguments($name) as $required) {
+        if (!array_key_exists($required, $args)) return ['ok'=>false,'error'=>'Invalid tool arguments','_http'=>400];
+    }
     foreach ($args as $key=>$value) {
         if (!array_key_exists($key, $properties)) return ['ok'=>false,'error'=>'Invalid tool arguments','_http'=>400];
         $rule = $properties[$key];
         $valid = match ($rule['type']) {
-            'string' => is_string($value),
+            'string' => is_string($value)
+                && (!isset($rule['minLength']) || strlen($value) >= $rule['minLength'])
+                && (!isset($rule['enum']) || in_array($value, $rule['enum'], true))
+                && (!isset($rule['pattern']) || preg_match('/' . $rule['pattern'] . '/D', $value) === 1),
             'integer' => is_int($value)
                 && (!isset($rule['minimum']) || $value >= $rule['minimum'])
                 && (!isset($rule['maximum']) || $value <= $rule['maximum']),
+            'boolean' => is_bool($value),
             default => false,
         };
         if (!$valid) return ['ok'=>false,'error'=>'Invalid tool arguments','_http'=>400];
+    }
+    if ($name === 'write') {
+        // Creation never overwrites; edits require a version obtained from read.
+        // Require exactly one mode, and keep the worker's atomic/hash checks authoritative.
+        $creating = ($args['create'] ?? false) === true;
+        $hasVersion = array_key_exists('expected_sha256', $args);
+        if ($creating === $hasVersion) return ['ok'=>false,'error'=>'Invalid tool arguments','_http'=>400];
     }
     if (isset($args['environment']) && $args['environment'] !== ($instance['environment'] ?? null)) {
         return ['ok'=>false,'error'=>'Environment mismatch','_http'=>400];

@@ -75,6 +75,110 @@
         ],
         "authorization": "owner"
       }
+    },
+    {
+      "name": "read",
+      "description": "Read the contents of a file and return its SHA-256 version within an authorized Bridge scope.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Optional registered project; if omitted, path is relative to the configured project root."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Required non-empty relative file path inside the authorized scope."
+          },
+          "environment": {
+            "type": "string",
+            "description": "Optional environment; must match this Bridge instance."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "x-bridge": {
+        "enabled": true,
+        "handler": "read",
+        "transports": [
+          "mcp",
+          "rest"
+        ],
+        "authorization": "owner"
+      }
+    },
+    {
+      "name": "write",
+      "description": "Create a new file or replace an existing file within an authorized Bridge scope. Creation requires create=true and no expected_sha256; replacement requires the expected_sha256 returned by read and create omitted or false.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "Optional registered project; if omitted, path is relative to the configured project root."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Required non-empty relative file path inside the authorized scope."
+          },
+          "environment": {
+            "type": "string",
+            "description": "Optional environment; must match this Bridge instance."
+          },
+          "content": {
+            "type": "string",
+            "description": "Required file contents encoded as UTF-8 text or base64."
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "utf-8",
+              "base64"
+            ],
+            "description": "Optional content encoding; defaults to UTF-8."
+          },
+          "expected_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 returned by read; required for existing-file replacement and prohibited when create is true."
+          },
+          "create": {
+            "type": "boolean",
+            "description": "True only for a new file, without expected_sha256. Otherwise provide the reviewed expected_sha256 to update an existing file."
+          }
+        },
+        "required": [
+          "path",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "x-bridge": {
+        "enabled": true,
+        "handler": "write",
+        "transports": [
+          "mcp",
+          "rest"
+        ],
+        "authorization": "owner"
+      }
     }
   ]
 }

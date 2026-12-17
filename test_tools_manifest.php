@@ -20,7 +20,7 @@ if (!is_file($loader)) {
 $GLOBALS['dispatch_calls'] = [];
 if (!$mcpMode) {
     function bridge_core_allowed(array $instance, string $action): bool {
-        return in_array($action, ['projects', 'list'], true)
+        return in_array($action, ['projects', 'list', 'read', 'write'], true)
             && in_array($action, $instance['permissions'] ?? [], true);
     }
     function bridge_core_dispatch(string $root, array $payload): array {
@@ -35,20 +35,31 @@ function check(bool $condition, string $message = 'Check failed'): void {
 }
 function makeTool(string $name, bool $enabled = true, array $transports = ['mcp', 'rest']): array {
     $properties = [];
-    if ($name === 'list') {
+    if (in_array($name, ['list','read','write'], true)) {
         $properties['project'] = ['type' => 'string', 'description' => 'Optional registered project.'];
-        $properties['path'] = ['type' => 'string', 'description' => 'Optional relative directory.'];
+        $properties['path'] = $name === 'list'
+            ? ['type' => 'string', 'description' => 'Optional relative directory.']
+            : ['type' => 'string', 'minLength' => 1, 'description' => 'Required relative file path.'];
     }
     $properties['environment'] = ['type' => 'string', 'description' => 'Optional environment; must match this Bridge instance.'];
     if ($name === 'list') {
         $properties['offset'] = ['type' => 'integer', 'minimum' => 0];
         $properties['limit'] = ['type' => 'integer', 'minimum' => 1, 'maximum' => 500];
     }
+    if ($name === 'write') {
+        $properties['content'] = ['type'=>'string'];
+        $properties['encoding'] = ['type'=>'string', 'enum'=>['utf-8','base64']];
+        $properties['expected_sha256'] = ['type'=>'string', 'pattern'=>'^[0-9a-f]{64}$'];
+        $properties['create'] = ['type'=>'boolean'];
+    }
+    $schema = ['type'=>'object','properties'=>$properties,'additionalProperties'=>false];
+    if ($name === 'read') $schema['required'] = ['path'];
+    if ($name === 'write') $schema['required'] = ['path','content'];
     return [
         'name' => $name,
-        'description' => 'Read-only Bridge ' . $name . ' tool.',
-        'inputSchema' => ['type' => 'object', 'properties' => $properties, 'additionalProperties' => false],
-        'annotations' => ['readOnlyHint' => true, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false],
+        'description' => ($name === 'write' ? 'Guarded ' : 'Read-only ') . 'Bridge ' . $name . ' tool.',
+        'inputSchema' => $schema,
+        'annotations' => ['readOnlyHint' => $name !== 'write', 'destructiveHint' => $name === 'write', 'idempotentHint' => $name !== 'write', 'openWorldHint' => false],
         'x-bridge' => ['enabled' => $enabled, 'handler' => $name, 'transports' => $transports, 'authorization' => 'owner'],
     ];
 }
@@ -91,9 +102,12 @@ $priorLegacyGate = getenv('BRIDGE_OAUTH_ALLOW_ACTIONS');
 putenv('BRIDGE_OAUTH_CLIENT_ID=bridge-fixture-client');
 $projects = makeTool('projects');
 $list = makeTool('list');
+$read = makeTool('read');
+$write = makeTool('write');
 $valid = makeManifest([$projects]);
 $validTwo = makeManifest([$projects, $list]);
-$instance = ['environment' => 'dev', 'permissions' => ['projects', 'list']];
+$validFour = makeManifest([$projects, $list, $read, $write]);
+$instance = ['environment' => 'dev', 'permissions' => ['projects', 'list', 'read', 'write']];
 $mcp = ['subject' => 'fixture-owner', 'client_id' => 'bridge-fixture-client', 'expires_at' => time() + 3600];
 $rest = ['deployment_token_validated' => true];
 $passed = 0;
@@ -220,6 +234,79 @@ try {
             check(bridge_core_mcp_call($root, 'scan', [], $mcp) === ['error'=>'OAuth Bridge execution not enabled']);
             putenv('BRIDGE_OAUTH_ALLOW_ACTIONS=1');
         });
+        runCase('MCP discovery does not advertise absent read/write through legacy path', function () use ($root, $validTwo) {
+            saveFixture($root, $validTwo);
+            $names = mcpToolNames($root);
+            check(in_array('projects', $names, true) && in_array('list', $names, true));
+            check(!in_array('read', $names, true) && !in_array('write', $names, true));
+            check(in_array('scan', $names, true));
+        });
+        runCase('MCP discovery advertises read and write once with proper required fields and hints', function () use ($root, $validFour) {
+            saveFixture($root, $validFour);
+            foreach (['read'=>['path'], 'write'=>['path','content']] as $name=>$required) {
+                $listed = array_values(array_filter(bridge_core_mcp_tools($root), fn($tool) => ($tool['name'] ?? null) === $name));
+                check(count($listed) === 1, 'Expected exactly one ' . $name . ' tool');
+                $tool = $listed[0];
+                check(!array_key_exists('x-bridge', $tool));
+                check($tool['inputSchema']['additionalProperties'] === false);
+                check($tool['inputSchema']['required'] === $required);
+                check($tool['inputSchema']['properties']->path->minLength === 1);
+                $annotations = (array)$tool['annotations'];
+                check($annotations['readOnlyHint'] === ($name === 'read'));
+                check($annotations['destructiveHint'] === ($name === 'write'));
+                if ($name === 'write') {
+                    check($tool['inputSchema']['properties']->encoding->enum === ['utf-8','base64']);
+                    check($tool['inputSchema']['properties']->expected_sha256->pattern === '^[0-9a-f]{64}$');
+                    check($tool['inputSchema']['properties']->create->type === 'boolean');
+                }
+            }
+        });
+        foreach (['read'=>['path'=>'README.md'], 'write'=>['path'=>'new.txt','content'=>'','create'=>true]] as $name=>$args) {
+            runCase("MCP discovery hides disabled or REST-only managed $name", function () use ($root, $projects, $list, $name) {
+                foreach ([makeTool($name, false), makeTool($name, true, ['rest'])] as $entry) {
+                    saveFixture($root, makeManifest([$projects, $list, $entry]));
+                    check(!in_array($name, mcpToolNames($root), true));
+                }
+            });
+            runCase("MCP discovery hides $name without instance permission", function () use ($root, $validFour, $name) {
+                saveFixture($root, $validFour);
+                $permissions = ['projects','list','scan','read','write'];
+                saveInstance($root, array_values(array_diff($permissions, [$name])));
+                try { check(!in_array($name, mcpToolNames($root), true)); }
+                finally { saveInstance($root, $permissions); }
+            });
+            runCase("MCP absent managed $name fails closed even with legacy gate enabled", function () use ($root, $validTwo, $mcp, $name, $args) {
+                saveFixture($root, $validTwo);
+                expectMcpManagedFailure(bridge_core_mcp_call($root, $name, $args, $mcp), 403, 'Tool unavailable');
+            });
+            runCase("MCP disabled and REST-only $name never fall back to legacy execution", function () use ($root, $projects, $list, $mcp, $name, $args) {
+                foreach ([makeTool($name, false), makeTool($name, true, ['rest'])] as $entry) {
+                    saveFixture($root, makeManifest([$projects, $list, $entry]));
+                    expectMcpManagedFailure(bridge_core_mcp_call($root, $name, $args, $mcp), 403, 'Tool disabled for this transport');
+                }
+            });
+            runCase("MCP malformed registry rejects managed $name even with legacy gate enabled", function () use ($root, $mcp, $name, $args) {
+                saveRaw($root, '{bad json');
+                expectMcpManagedFailure(bridge_core_mcp_call($root, $name, $args, $mcp), 503, 'Tool manifest unavailable');
+            });
+            runCase("MCP $name validates required arguments and principal before worker dispatch", function () use ($root, $validFour, $mcp, $name, $args) {
+                saveFixture($root, $validFour);
+                expectMcpManagedFailure(bridge_core_mcp_call($root, $name, [], $mcp), 400, 'Invalid tool arguments');
+                expectMcpManagedFailure(bridge_core_mcp_call($root, $name, array_replace($args, ['path'=>'']), $mcp), 400, 'Invalid tool arguments');
+                expectMcpManagedFailure(bridge_core_mcp_call($root, $name, $args, null), 403, 'Action not authorized');
+                if ($name === 'write') {
+                    expectMcpManagedFailure(bridge_core_mcp_call($root, $name, ['path'=>'x','content'=>'x'], $mcp), 400, 'Invalid tool arguments');
+                    expectMcpManagedFailure(bridge_core_mcp_call($root, $name, $args + ['expected_sha256'=>str_repeat('a',64)], $mcp), 400, 'Invalid tool arguments');
+                }
+            });
+            runCase("MCP instance permissions reject $name before managed executor", function () use ($root, $validFour, $mcp, $name, $args) {
+                saveFixture($root, $validFour);
+                $permissions = ['projects','list','scan','read','write'];
+                saveInstance($root, array_values(array_diff($permissions, [$name])));
+                try { check(bridge_core_mcp_call($root, $name, $args, $mcp) === ['error'=>'Action not authorized']); }
+                finally { saveInstance($root, $permissions); }
+            });
+        }
     } else {
     runCase('projects-only manifest; compatibility wrapper and JSON object shape', function () use ($root, $valid, $projects) {
         saveFixture($root, $valid);
@@ -242,6 +329,17 @@ try {
         check($registry['list']['inputSchema']['properties']->offset->minimum === 0);
         check($registry['list']['inputSchema']['properties']->limit->minimum === 1);
         check($registry['list']['inputSchema']['properties']->limit->maximum === 500);
+    });
+    runCase('four-tool manifest includes strict read and write fields and honest write annotations', function () use ($root, $validFour) {
+        saveFixture($root, $validFour);
+        $registry = bridge_manifest_tools($root);
+        check(array_keys($registry) === ['projects','list','read','write']);
+        check($registry['read']['inputSchema']['required'] === ['path']);
+        check($registry['write']['inputSchema']['required'] === ['path','content']);
+        check($registry['read']['inputSchema']['properties']->path->minLength === 1);
+        check($registry['write']['inputSchema']['properties']->path->minLength === 1);
+        $hints = (array)$registry['write']['annotations'];
+        check($hints['readOnlyHint'] === false && $hints['destructiveHint'] === true && $hints['idempotentHint'] === false && $hints['openWorldHint'] === false);
     });
     runCase('tool and argument order not relied upon', function () use ($root, $projects, $list) {
         $list['inputSchema']['properties'] = array_reverse($list['inputSchema']['properties'], true);
@@ -268,7 +366,9 @@ try {
     runCase('managed action classification does not depend on registry', function () {
         check(bridge_manifest_managed('projects'));
         check(bridge_manifest_managed('list'));
-        foreach (['scan','read','write','deploy','bridge_info','LIST',''] as $name) {
+        check(bridge_manifest_managed('read'));
+        check(bridge_manifest_managed('write'));
+        foreach (['scan','search','mkdir','deploy','bridge_info','LIST',''] as $name) {
             check(!bridge_manifest_managed($name), 'Unexpected managed action: ' . $name);
         }
     });
@@ -300,7 +400,8 @@ try {
         'missing projects' => makeManifest([$list]),
         'duplicate tool name' => makeManifest([$projects, $projects]),
         'unknown tool name' => makeManifest([$projects, makeTool('execute')]),
-        'too many tools' => makeManifest([$projects, $list, $projects]),
+        'duplicate tool in larger registry' => makeManifest([$projects, $list, $projects]),
+        'too many tools' => makeManifest([$projects, $list, $read, $write, $projects]),
         'unknown tool field' => makeManifest([$projects + ['command' => 'whoami']]),
         'empty description' => makeManifest([array_replace($projects, ['description' => '  '])]),
         'annotations array' => makeManifest([array_replace($projects, ['annotations' => []])]),
@@ -344,6 +445,52 @@ try {
             expectRejected(fn() => bridge_manifest_tools($root));
         });
     }
+    foreach (['read'=>$read,'write'=>$write] as $name=>$tool) {
+        $schema = $tool['inputSchema'];
+        $variants = [
+            'required omitted' => array_diff_key($schema, ['required'=>true]),
+            'required empty' => array_replace($schema, ['required'=>[]]),
+            'required object' => array_replace($schema, ['required'=>(object)['path'=>true]]),
+            'required duplicates' => array_replace($schema, ['required'=>array_merge($schema['required'], ['path'])]),
+            'unexpected required project' => array_replace($schema, ['required'=>array_merge($schema['required'], ['project'])]),
+            'path minLength removed' => array_replace($schema, ['properties'=>array_replace($schema['properties'], ['path'=>['type'=>'string']])]),
+            'path minLength weakened' => array_replace($schema, ['properties'=>array_replace($schema['properties'], ['path'=>['type'=>'string','minLength'=>0]])]),
+            'path property missing' => array_replace($schema, ['properties'=>array_diff_key($schema['properties'], ['path'=>true])]),
+        ];
+        if ($name === 'write') {
+            $variants['content not required'] = array_replace($schema, ['required'=>['path']]);
+            $variants['content property missing'] = array_replace($schema, ['properties'=>array_diff_key($schema['properties'], ['content'=>true])]);
+            foreach ([
+                'encoding weakened'=>['encoding'=>['type'=>'string']],
+                'encoding enum broadened'=>['encoding'=>['type'=>'string','enum'=>['utf-8','base64','hex']]],
+                'hash pattern weakened'=>['expected_sha256'=>['type'=>'string','pattern'=>'.*']],
+                'hash pattern missing'=>['expected_sha256'=>['type'=>'string']],
+                'create flag type wrong'=>['create'=>['type'=>'string']],
+            ] as $label=>$props) {
+                $variants[$label] = array_replace($schema, ['properties'=>array_replace($schema['properties'], $props)]);
+            }
+        }
+        foreach ($variants as $label=>$variant) {
+            runCase("reject $name manifest $label", function () use ($root, $projects, $list, $tool, $variant) {
+                $altered = array_replace($tool, ['inputSchema'=>$variant]);
+                saveFixture($root, makeManifest([$projects, $list, $altered]));
+                expectRejected(fn() => bridge_manifest_tools($root));
+            });
+        }
+    }
+    foreach (['readOnlyHint'=>true,'destructiveHint'=>false,'idempotentHint'=>true,'openWorldHint'=>true] as $hint=>$value) {
+        runCase('reject mislabeled write hint ' . $hint, function () use ($root, $projects, $list, $write, $hint, $value) {
+            $altered = $write;
+            $altered['annotations'][$hint] = $value;
+            saveFixture($root, makeManifest([$projects, $list, $altered]));
+            expectRejected(fn() => bridge_manifest_tools($root));
+        });
+    }
+    runCase('reject write manifest with missing annotations', function () use ($root, $projects, $list, $write) {
+        unset($write['annotations']);
+        saveFixture($root, makeManifest([$projects, $list, $write]));
+        expectRejected(fn() => bridge_manifest_tools($root));
+    });
     foreach ([
         'offset not an integer schema' => ['offset' => ['type' => 'string']],
         'offset permits negative values' => ['offset' => ['type' => 'integer', 'minimum' => -1]],
@@ -539,6 +686,146 @@ try {
         saveFixture($root, $validTwo);
         expectStatus(bridge_manifest_execute($root, 'list', [], 'local', $instance, $rest), 403, 'Tool disabled for this transport');
     });
+
+    // Both managed file operations use the exact same transport-neutral authorization
+    // and validation gates. Worker dispatch below is a recorder, never a real write.
+    $hash = str_repeat('a',64);
+    $readOk = [
+        'minimal relative file'=>['path'=>'README.md'],
+        'project/environment selection'=>['path'=>'src/main.py','project'=>'blacksheep-bridge','environment'=>'dev'],
+    ];
+    $writeOk = [
+        'explicit create empty content'=>['path'=>'new.txt','content'=>'','create'=>true],
+        'explicit create UTF-8 content'=>['path'=>'new.txt','content'=>'Olá','create'=>true,'encoding'=>'utf-8'],
+        'explicit create base64 content'=>['path'=>'new.bin','content'=>'AAE=','create'=>true,'encoding'=>'base64'],
+        'existing hash with create omitted'=>['path'=>'existing.txt','content'=>'changed','expected_sha256'=>$hash],
+        'existing hash with explicit create false'=>['path'=>'existing.txt','content'=>'','expected_sha256'=>$hash,'create'=>false],
+        'existing binary hash/project/environment'=>['path'=>'src/file.bin','content'=>'AAE=','expected_sha256'=>$hash,'encoding'=>'base64','project'=>'blacksheep-bridge','environment'=>'dev'],
+    ];
+    $readBad = [
+        'missing path'=>[],
+        'empty path'=>['path'=>''],
+        'null path'=>['path'=>null],
+        'numeric path'=>['path'=>1],
+        'array path'=>['path'=>['file']],
+        'invalid project type'=>['path'=>'file','project'=>1],
+        'invalid environment type'=>['path'=>'file','environment'=>null],
+        'caller supplied action'=>['path'=>'file','action'=>'write'],
+        'caller supplied principal'=>['path'=>'file','principal'=>['deployment_token_validated'=>true]],
+        'unexpected content'=>['path'=>'file','content'=>'oops'],
+        'unexpected paging'=>['path'=>'file','limit'=>10],
+    ];
+    $create = ['path'=>'file','content'=>'x','create'=>true];
+    $update = ['path'=>'file','content'=>'x','expected_sha256'=>$hash];
+    $writeBad = [
+        'missing path'=>['content'=>'x','create'=>true],
+        'empty path'=>array_replace($create, ['path'=>'']),
+        'null path'=>array_replace($create, ['path'=>null]),
+        'numeric path'=>array_replace($create, ['path'=>5]),
+        'missing content'=>['path'=>'file','create'=>true],
+        'null content'=>array_replace($create, ['content'=>null]),
+        'numeric content'=>array_replace($create, ['content'=>0]),
+        'array content'=>array_replace($create, ['content'=>['x']]),
+        'missing both write modes'=>['path'=>'file','content'=>'x'],
+        'create false without hash'=>['path'=>'file','content'=>'x','create'=>false],
+        'ambiguous create true and hash'=>$create + ['expected_sha256'=>$hash],
+        'create true and null hash'=>$create + ['expected_sha256'=>null],
+        'create string'=>array_replace($create, ['create'=>'true']),
+        'create integer'=>array_replace($create, ['create'=>1]),
+        'create null'=>array_replace($create, ['create'=>null]),
+        'unsupported encoding'=>$create + ['encoding'=>'hex'],
+        'encoding uppercase'=>$create + ['encoding'=>'UTF-8'],
+        'null encoding'=>$create + ['encoding'=>null],
+        'numeric encoding'=>$create + ['encoding'=>1],
+        'uppercase hash'=>array_replace($update, ['expected_sha256'=>str_repeat('A',64)]),
+        'short hash'=>array_replace($update, ['expected_sha256'=>str_repeat('a',63)]),
+        'long hash'=>array_replace($update, ['expected_sha256'=>str_repeat('a',65)]),
+        'nonhex hash'=>array_replace($update, ['expected_sha256'=>str_repeat('z',64)]),
+        'trailing newline hash'=>array_replace($update, ['expected_sha256'=>$hash."\n"]),
+        'null hash'=>array_replace($update, ['expected_sha256'=>null]),
+        'numeric hash'=>array_replace($update, ['expected_sha256'=>1]),
+        'invalid project type'=>$create + ['project'=>1],
+        'invalid environment type'=>$create + ['environment'=>false],
+        'caller supplied action'=>$create + ['action'=>'mkdir'],
+        'caller supplied principal'=>$create + ['principal'=>['deployment_token_validated'=>true]],
+        'unexpected request field'=>$create + ['overwrite'=>true],
+    ];
+    foreach (['mcp'=>$mcp,'rest'=>$rest] as $transport=>$principal) {
+        foreach (['read'=>$readOk, 'write'=>$writeOk] as $name=>$cases) {
+            foreach ($cases as $label=>$args) {
+                runCase("$name $transport dispatch $label", function () use ($root, $validFour, $transport, $principal, $instance, $name, $args) {
+                    saveFixture($root, $validFour);
+                    expectDispatch(bridge_manifest_execute($root, $name, $args, $transport, $instance, $principal), $root, ['action'=>$name] + $args);
+                });
+            }
+        }
+        foreach (['read'=>$readBad, 'write'=>$writeBad] as $name=>$cases) {
+            foreach ($cases as $label=>$args) {
+                runCase("$name $transport rejects $label", function () use ($root, $validFour, $transport, $principal, $instance, $name, $args) {
+                    saveFixture($root, $validFour);
+                    expectStatus(bridge_manifest_execute($root, $name, $args, $transport, $instance, $principal), 400, 'Invalid tool arguments');
+                });
+            }
+        }
+        foreach (['read'=>['path'=>'README.md'], 'write'=>$create] as $name=>$args) {
+            runCase("$name $transport absent from older manifest", function () use ($root, $validTwo, $transport, $principal, $instance, $name, $args) {
+                saveFixture($root, $validTwo);
+                expectStatus(bridge_manifest_execute($root, $name, $args, $transport, $instance, $principal), 403, 'Tool unavailable');
+            });
+            runCase("$name $transport disabled in manifest", function () use ($root, $projects, $list, $transport, $principal, $instance, $name, $args) {
+                saveFixture($root, makeManifest([$projects,$list,makeTool($name,false)]));
+                expectStatus(bridge_manifest_execute($root, $name, $args, $transport, $instance, $principal), 403, 'Tool disabled for this transport');
+            });
+            runCase("$name $transport not advertised for transport", function () use ($root, $projects, $list, $transport, $principal, $instance, $name, $args) {
+                saveFixture($root, makeManifest([$projects,$list,makeTool($name,true,[$transport === 'mcp' ? 'rest' : 'mcp'])]));
+                expectStatus(bridge_manifest_execute($root, $name, $args, $transport, $instance, $principal), 403, 'Tool disabled for this transport');
+            });
+            runCase("$name $transport denied by instance", function () use ($root, $validFour, $transport, $principal, $instance, $name, $args) {
+                saveFixture($root, $validFour);
+                $instance['permissions'] = array_values(array_diff($instance['permissions'], [$name]));
+                expectStatus(bridge_manifest_execute($root, $name, $args, $transport, $instance, $principal), 403, 'Action not authorized');
+            });
+            runCase("$name $transport missing principal", function () use ($root, $validFour, $transport, $instance, $name, $args) {
+                saveFixture($root, $validFour);
+                expectStatus(bridge_manifest_execute($root, $name, $args, $transport, $instance, null), 403, 'Action not authorized');
+            });
+            runCase("$name $transport rejects mismatched environment", function () use ($root, $validFour, $transport, $principal, $instance, $name, $args) {
+                saveFixture($root, $validFour);
+                expectStatus(bridge_manifest_execute($root, $name, $args + ['environment'=>'live'], $transport, $instance, $principal), 400, 'Environment mismatch');
+            });
+            runCase("$name $transport rejects malformed manifest without dispatch", function () use ($root, $transport, $principal, $instance, $name, $args) {
+                saveRaw($root, '{bad json');
+                expectStatus(bridge_manifest_execute($root, $name, $args, $transport, $instance, $principal), 503, 'Tool manifest unavailable');
+            });
+        }
+    }
+    foreach (['read'=>['path'=>'README.md'], 'write'=>$create] as $name=>$args) {
+        foreach ([
+            'wrong OAuth client'=>array_replace($mcp,['client_id'=>'other-client']),
+            'expired OAuth token'=>array_replace($mcp,['expires_at'=>time()-1]),
+            'empty OAuth subject'=>array_replace($mcp,['subject'=>'']),
+            'deployment token used as MCP identity'=>$rest,
+        ] as $label=>$principal) {
+            runCase("$name MCP rejects $label", function () use ($root, $validFour, $instance, $name, $args, $principal) {
+                saveFixture($root, $validFour);
+                expectStatus(bridge_manifest_execute($root, $name, $args, 'mcp', $instance, $principal), 403, 'Action not authorized');
+            });
+        }
+        foreach ([
+            'false deployment token flag'=>['deployment_token_validated'=>false],
+            'truthy string deployment token flag'=>['deployment_token_validated'=>'true'],
+            'OAuth principal used as REST identity'=>$mcp,
+        ] as $label=>$principal) {
+            runCase("$name REST rejects $label", function () use ($root, $validFour, $instance, $name, $args, $principal) {
+                saveFixture($root, $validFour);
+                expectStatus(bridge_manifest_execute($root, $name, $args, 'rest', $instance, $principal), 403, 'Action not authorized');
+            });
+        }
+        runCase("$name unknown transport rejected", function () use ($root, $validFour, $instance, $name, $args, $rest) {
+            saveFixture($root, $validFour);
+            expectStatus(bridge_manifest_execute($root, $name, $args, 'local', $instance, $rest), 403, 'Tool disabled for this transport');
+        });
+    }
     }
 } finally {
     if (is_file($root . '/tools.manifest.json')) unlink($root . '/tools.manifest.json');

@@ -28,6 +28,17 @@ import urllib.request
 
 SOURCE = Path(__file__).resolve().parent
 FIXTURE_TOKEN = "bridge-fixture-deployment-token"
+FIXTURE_SHA256 = "0123456789abcdef" * 4
+MANAGED = ("projects", "list", "read", "write")
+
+
+def minimal_payload(name):
+    """A harmless synthetic request for each manifest-managed operation."""
+    if name == "read":
+        return {"action": name, "path": "README.md"}
+    if name == "write":
+        return {"action": name, "path": "fixture.txt", "content": "fixture", "create": True}
+    return {"action": name}
 
 
 class FixtureWorkerHandler(socketserver.StreamRequestHandler):
@@ -104,7 +115,7 @@ class RestManifestIntegration(unittest.TestCase):
             "environment": "dev",
             "api_url": cls.base,
             "secrets_root": str(secret_root),
-            "permissions": ["projects", "list", "read", "scan"],
+            "permissions": [*MANAGED, "scan"],
             "profile": "authoring",
             "allow_http_deployment": True,
             "allow_diagnostic_commands": False,
@@ -217,20 +228,22 @@ class RestManifestIntegration(unittest.TestCase):
     def assert_hidden(self, request, name):
         self.assertNotIn(name, request["actions"])
         self.assertNotIn(name, request["parameters"])
-        self.assertNotIn(name, request["parameters"].get("files", {}).get("actions", []))
+        files = request["parameters"].get("files", {})
+        self.assertNotIn(name, files.get("actions", []))
+        self.assertNotIn(name, files, "Hidden tool leaked a legacy file example")
         if name == "projects":
             self.assertNotIn("discovery", request["project_selection"])
 
-    def test_discovery_projects_and_list_enabled(self):
+    def test_discovery_all_managed_tools_enabled(self):
         request = self.discover()
-        for name in ("projects", "list"):
+        for name in MANAGED:
             self.assertIn(name, request["actions"])
             definition = request["parameters"][name]
             self.assertEqual(definition["action"], name)
             self.assertEqual(definition["inputSchema"], self.tool(name)["inputSchema"])
             self.assertEqual(definition["description"], self.tool(name)["description"])
             self.assertNotIn("x-bridge", definition)
-        self.assertIn("list", request["parameters"]["files"]["actions"])
+        self.assertTrue(set(("list", "read", "write")).issubset(request["parameters"]["files"]["actions"]))
         self.assertEqual(request["project_selection"]["discovery"], {"action": "projects"})
 
     def test_discovery_list_disabled(self):
@@ -280,17 +293,19 @@ class RestManifestIntegration(unittest.TestCase):
         self.assert_dispatched({"action": "list", "project": "fixture", "path": "docs", "environment": "dev", "offset": 0, "limit": 500})
         self.assert_dispatched({"action": "list", "offset": 9, "limit": 1})
 
-    def test_projects_and_list_invalid_credentials(self):
-        for action in ("projects", "list"):
+    def test_all_managed_tools_invalid_credentials(self):
+        for action in MANAGED:
             with self.subTest(action=action, token="wrong"):
-                self.assert_rejected({"action": action}, 401, "Invalid deployment token", token="wrong")
+                self.assert_rejected(minimal_payload(action), 401, "Invalid deployment token", token="wrong")
             with self.subTest(action=action, token="missing"):
-                self.assert_rejected({"action": action}, 401, "Missing or invalid bridge token", token=None)
+                self.assert_rejected(minimal_payload(action), 401, "Missing or invalid bridge token", token=None)
 
     def test_https_gate_preserved(self):
         self.instance["allow_http_deployment"] = False
         self.write_instance(self.instance)
-        self.assert_rejected({"action": "list"}, 403, "Deployment requests require HTTPS")
+        for action in MANAGED:
+            with self.subTest(action=action):
+                self.assert_rejected(minimal_payload(action), 403, "Deployment requests require HTTPS")
 
     def test_invalid_args(self):
         invalid = [
@@ -313,36 +328,120 @@ class RestManifestIntegration(unittest.TestCase):
                 self.assert_rejected(payload, 400, "Invalid tool arguments")
 
     def test_environment_mismatch(self):
-        for action in ("projects", "list"):
-            self.assert_rejected({"action": action, "environment": "live"}, 400, "Environment mismatch")
+        for action in MANAGED:
+            with self.subTest(action=action):
+                self.assert_rejected({**minimal_payload(action), "environment": "live"}, 400, "Environment mismatch")
 
     def test_malformed_manifest_closed_for_managed_tools_only(self):
         (self.root / "tools.manifest.json").write_text("{malformed")
         request = self.discover()
-        self.assert_hidden(request, "projects")
-        self.assert_hidden(request, "list")
-        self.assertIn("read", request["actions"])
-        self.assert_rejected({"action": "projects"}, 503, "Tool manifest unavailable")
-        self.assert_rejected({"action": "list"}, 503, "Tool manifest unavailable")
-        self.assert_dispatched({"action": "read", "path": "README.md"})
+        for action in MANAGED:
+            with self.subTest(action=action):
+                self.assert_hidden(request, action)
+                self.assert_rejected(minimal_payload(action), 503, "Tool manifest unavailable")
+        self.assertIn("scan", request["actions"])
+        self.assert_dispatched({"action": "scan", "path": "docs"})
 
-    def test_legacy_read_unchanged(self):
-        self.assert_dispatched({"action": "read", "path": "README.md"})
-        self.instance["permissions"].remove("read")
+    def test_legacy_scan_unchanged(self):
+        payload = {"action": "scan", "path": "docs"}
+        self.assert_dispatched(payload)
+        self.instance["permissions"].remove("scan")
         self.write_instance(self.instance)
-        self.assert_rejected({"action": "read", "path": "README.md"}, 400, "Action is unavailable in this instance; consult discovery actions")
-        self.assertNotIn("files", self.discover()["parameters"])
+        self.assert_rejected(payload, 400, "Action is unavailable in this instance; consult discovery actions")
+        self.assertNotIn("scan", self.discover()["actions"])
 
     def test_unknown_action_does_not_dispatch(self):
         self.assert_rejected({"action": "fixture-unknown"}, 400, "Action is unavailable in this instance; consult discovery actions")
 
     def test_worker_denial_preserved(self):
-        payload = {"action": "list", "path": "fixture-worker-denied"}
-        status, body = self.post(payload)
-        self.assertEqual(status, 422, body)
-        self.assertIs(body["ok"], False)
-        self.assertEqual(body["error"], "Fixture worker rejected path")
-        self.assertEqual(self.worker.snapshot(), [payload])
+        for action in ("list", "read", "write"):
+            with self.subTest(action=action):
+                before = self.worker.snapshot()
+                payload = {**minimal_payload(action), "path": "fixture-worker-denied"}
+                status, body = self.post(payload)
+                self.assertEqual(status, 422, body)
+                self.assertIs(body["ok"], False)
+                self.assertEqual(body["error"], "Fixture worker rejected path")
+                self.assertEqual(self.worker.snapshot(), before + [payload])
+
+    def test_read_valid_arguments(self):
+        self.assert_dispatched(minimal_payload("read"))
+        self.assert_dispatched({"action": "read", "project": "fixture", "path": "docs/readme.md", "environment": "dev"})
+
+    def test_write_valid_arguments(self):
+        self.assert_dispatched(minimal_payload("write"))
+        self.assert_dispatched({"action": "write", "project": "fixture", "path": "docs/new.txt", "content": "", "encoding": "utf-8", "create": True, "environment": "dev"})
+        self.assert_dispatched({"action": "write", "path": "existing.txt", "content": "updated", "expected_sha256": FIXTURE_SHA256})
+        self.assert_dispatched({"action": "write", "project": "fixture", "path": "docs/image.bin", "content": "YQ==", "encoding": "base64", "expected_sha256": FIXTURE_SHA256, "create": False, "environment": "dev"})
+
+    def test_read_rejects_invalid_arguments(self):
+        invalid = [
+            {"action": "read"},
+            *({"action": "read", "path": value} for value in (None, "", 1, True, [], {})),
+            *({**minimal_payload("read"), key: value} for key, value in (("project", None), ("project", 1), ("environment", 1), ("unknown", True), ("content", "unexpected"), ("create", True), ("expected_sha256", FIXTURE_SHA256), ("encoding", "utf-8"))),
+        ]
+        for payload in invalid:
+            with self.subTest(payload=payload):
+                self.assert_rejected(payload, 400, "Invalid tool arguments")
+
+    def test_write_rejects_invalid_arguments(self):
+        fixture = minimal_payload("write")
+        existing = {"action": "write", "path": "existing.txt", "content": "updated", "expected_sha256": FIXTURE_SHA256}
+        invalid = [
+            {"action": "write"},
+            {"action": "write", "path": "fixture.txt", "create": True},
+            {"action": "write", "content": "x", "create": True},
+            *({**fixture, "path": value} for value in (None, "", 1, True, [], {})),
+            *({**fixture, "content": value} for value in (None, 1, True, [], {})),
+            *({**fixture, "create": value} for value in (None, "true", 1, 0, False)),
+            *({**fixture, "encoding": value} for value in (None, 1, True, "UTF-8", "hex", "")),
+            *({**fixture, key: value} for key, value in (("project", None), ("project", False), ("environment", 1), ("unknown", True))),
+            {"action": "write", "path": "existing.txt", "content": "new"},
+            {**fixture, "expected_sha256": FIXTURE_SHA256},
+            *({**existing, "expected_sha256": value} for value in (None, True, 1, "", FIXTURE_SHA256[:-1], FIXTURE_SHA256 + "0", FIXTURE_SHA256.upper(), "z" * 64, FIXTURE_SHA256 + "\n")),
+            {**existing, "create": True},
+            {**existing, "create": "false"},
+        ]
+        for payload in invalid:
+            with self.subTest(payload=payload):
+                self.assert_rejected(payload, 400, "Invalid tool arguments")
+
+    def test_read_write_disabled(self):
+        for action in ("read", "write"):
+            with self.subTest(action=action):
+                self.tool(action)["x-bridge"]["enabled"] = False
+                self.save_manifest()
+                request = self.discover()
+                self.assert_hidden(request, action)
+                self.assertIn("list", request["actions"])
+                self.assertIn("scan", request["actions"])
+                self.assert_rejected(minimal_payload(action), 403, "Tool disabled for this transport")
+
+    def test_read_write_missing_no_legacy_fallback(self):
+        self.manifest["tools"] = [self.tool(name) for name in ("projects", "list")]
+        self.save_manifest()
+        for action in ("read", "write"):
+            with self.subTest(action=action):
+                self.assert_hidden(self.discover(), action)
+                self.assert_rejected(minimal_payload(action), 403, "Tool unavailable")
+        self.assert_dispatched({"action": "list"})
+        self.assert_dispatched({"action": "scan", "path": "docs"})
+
+    def test_read_write_not_permitted(self):
+        for action in ("read", "write"):
+            with self.subTest(action=action):
+                self.instance["permissions"].remove(action)
+                self.write_instance(self.instance)
+                self.assert_hidden(self.discover(), action)
+                self.assert_rejected(minimal_payload(action), 400, "Action is unavailable in this instance; consult discovery actions")
+
+    def test_read_write_mcp_only(self):
+        for action in ("read", "write"):
+            with self.subTest(action=action):
+                self.tool(action)["x-bridge"]["transports"] = ["mcp"]
+                self.save_manifest()
+                self.assert_hidden(self.discover(), action)
+                self.assert_rejected(minimal_payload(action), 403, "Tool disabled for this transport")
 
 
 if __name__ == "__main__":

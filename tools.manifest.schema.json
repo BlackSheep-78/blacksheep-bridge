@@ -30,7 +30,9 @@
           "name": {
             "enum": [
               "projects",
-              "list"
+              "list",
+              "read",
+              "write"
             ]
           },
           "description": {
@@ -38,64 +40,7 @@
             "minLength": 1
           },
           "inputSchema": {
-            "type": "object",
-            "required": [
-              "type",
-              "properties",
-              "additionalProperties"
-            ],
-            "properties": {
-              "type": {
-                "const": "object"
-              },
-              "properties": {
-                "type": "object",
-                "additionalProperties": {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "required": [
-                        "type"
-                      ],
-                      "additionalProperties": false,
-                      "properties": {
-                        "type": {
-                          "const": "string"
-                        },
-                        "description": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    {
-                      "type": "object",
-                      "required": [
-                        "type"
-                      ],
-                      "additionalProperties": false,
-                      "properties": {
-                        "type": {
-                          "const": "integer"
-                        },
-                        "description": {
-                          "type": "string"
-                        },
-                        "minimum": {
-                          "type": "integer"
-                        },
-                        "maximum": {
-                          "type": "integer"
-                        }
-                      }
-                    }
-                  ]
-                }
-              },
-              "additionalProperties": {
-                "const": false
-              }
-            },
-            "additionalProperties": false
+            "type": "object"
           },
           "annotations": {
             "type": "object"
@@ -116,7 +61,9 @@
               "handler": {
                 "enum": [
                   "projects",
-                  "list"
+                  "list",
+                  "read",
+                  "write"
                 ]
               },
               "transports": {
@@ -153,6 +100,9 @@
                       "const": "projects"
                     }
                   }
+                },
+                "inputSchema": {
+                  "$ref": "#/$defs/projectsInputSchema"
                 }
               }
             }
@@ -173,8 +123,83 @@
                       "const": "list"
                     }
                   }
+                },
+                "inputSchema": {
+                  "$ref": "#/$defs/listInputSchema"
                 }
               }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "name": {
+                  "const": "read"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "x-bridge": {
+                  "properties": {
+                    "handler": {
+                      "const": "read"
+                    }
+                  }
+                },
+                "inputSchema": {
+                  "$ref": "#/$defs/readInputSchema"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "name": {
+                  "const": "write"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "x-bridge": {
+                  "properties": {
+                    "handler": {
+                      "const": "write"
+                    }
+                  }
+                },
+                "inputSchema": {
+                  "$ref": "#/$defs/writeInputSchema"
+                },
+                "annotations": {
+                  "type": "object",
+                  "required": [
+                    "readOnlyHint",
+                    "destructiveHint",
+                    "idempotentHint",
+                    "openWorldHint"
+                  ],
+                  "properties": {
+                    "readOnlyHint": {
+                      "const": false
+                    },
+                    "destructiveHint": {
+                      "const": true
+                    },
+                    "idempotentHint": {
+                      "const": false
+                    },
+                    "openWorldHint": {
+                      "const": false
+                    }
+                  }
+                }
+              },
+              "required": [
+                "annotations"
+              ]
             }
           }
         ]
@@ -210,8 +235,459 @@
           },
           "minContains": 0,
           "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "const": "read"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "const": "write"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
         }
-      ]
+      ],
+      "maxItems": 4
+    }
+  },
+  "$defs": {
+    "projectsInputSchema": {
+      "type": "object",
+      "required": [
+        "type",
+        "properties",
+        "additionalProperties"
+      ],
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "environment"
+          ],
+          "properties": {
+            "environment": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": {
+          "const": false
+        },
+        "required": {
+          "const": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "listInputSchema": {
+      "type": "object",
+      "required": [
+        "type",
+        "properties",
+        "additionalProperties"
+      ],
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project",
+            "path",
+            "environment",
+            "offset",
+            "limit"
+          ],
+          "properties": {
+            "project": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "path": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "environment": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "offset": {
+              "type": "object",
+              "required": [
+                "type",
+                "minimum"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "integer"
+                },
+                "minimum": {
+                  "const": 0
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "limit": {
+              "type": "object",
+              "required": [
+                "type",
+                "minimum",
+                "maximum"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "integer"
+                },
+                "minimum": {
+                  "const": 1
+                },
+                "maximum": {
+                  "const": 500
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": {
+          "const": false
+        },
+        "required": {
+          "const": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "readInputSchema": {
+      "type": "object",
+      "required": [
+        "type",
+        "properties",
+        "additionalProperties",
+        "required"
+      ],
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project",
+            "path",
+            "environment"
+          ],
+          "properties": {
+            "project": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "path": {
+              "type": "object",
+              "required": [
+                "type",
+                "minLength"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "minLength": {
+                  "const": 1
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "environment": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": {
+          "const": false
+        },
+        "required": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "path"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "writeInputSchema": {
+      "type": "object",
+      "required": [
+        "type",
+        "properties",
+        "additionalProperties",
+        "required"
+      ],
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project",
+            "path",
+            "environment",
+            "content",
+            "encoding",
+            "expected_sha256",
+            "create"
+          ],
+          "properties": {
+            "project": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "path": {
+              "type": "object",
+              "required": [
+                "type",
+                "minLength"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "minLength": {
+                  "const": 1
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "environment": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "encoding": {
+              "type": "object",
+              "required": [
+                "type",
+                "enum"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "enum": {
+                  "const": [
+                    "utf-8",
+                    "base64"
+                  ]
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "expected_sha256": {
+              "type": "object",
+              "required": [
+                "type",
+                "pattern"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "pattern": {
+                  "const": "^[0-9a-f]{64}$"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "create": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "boolean"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": {
+          "const": false
+        },
+        "required": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "path",
+              "content"
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

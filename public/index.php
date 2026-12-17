@@ -22,18 +22,22 @@ function bridge_respond($response) {
         if (!in_array('clone_repository', $bridgeActions, true)) unset($response['requests'][2]['parameters']['clone_repository']);
         if (!in_array('create_repository', $bridgeActions, true)) unset($response['requests'][2]['parameters']['create_repository']);
         if (!in_array('test', $bridgeActions, true)) unset($response['requests'][2]['parameters']['test']);
-        if (!in_array('read', $bridgeActions, true)) unset($response['requests'][2]['parameters']['files']);
         if (!in_array('diff', $bridgeActions, true)) unset($response['requests'][2]['parameters']['git']);
-        // A disabled or missing manifest-managed file action must not appear in legacy discovery.
+        // The group contains only available actions, even if read is unavailable.
+        // Managed actions use the manifest definition below, not nested legacy examples.
         if (isset($response['requests'][2]['parameters']['files']['actions'])) {
             $fileActions = $response['requests'][2]['parameters']['files']['actions'];
             foreach ($fileActions as $i => $action) {
-                if (bridge_manifest_managed($action) && !in_array($action, $bridgeActions, true)) unset($fileActions[$i]);
+                if (!in_array($action, $bridgeActions, true)) unset($fileActions[$i]);
+                if (bridge_manifest_managed($action) || !in_array($action, $bridgeActions, true)) {
+                    unset($response['requests'][2]['parameters']['files'][$action]);
+                }
             }
-            $response['requests'][2]['parameters']['files']['actions'] = array_values($fileActions);
+            if ($fileActions) $response['requests'][2]['parameters']['files']['actions'] = array_values($fileActions);
+            else unset($response['requests'][2]['parameters']['files']);
         }
         // Replace legacy definitions for managed tools and add newly migrated definitions.
-        $managedCandidates = array_unique(array_merge(array_keys($response['requests'][2]['parameters']), array_keys($bridgeManifest)));
+        $managedCandidates = array_keys(bridge_manifest_handler_arguments());
         foreach ($managedCandidates as $action) {
             if (!bridge_manifest_managed($action)) continue;
             if (isset($bridgeManifest[$action]) && in_array($action, $bridgeActions, true)) {
