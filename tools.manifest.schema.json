@@ -17,7 +17,6 @@
     "tools": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -29,23 +28,74 @@
         ],
         "properties": {
           "name": {
-            "const": "projects"
+            "enum": [
+              "projects",
+              "list"
+            ]
           },
           "description": {
             "type": "string",
             "minLength": 1
           },
           "inputSchema": {
-            "const": {
-              "type": "object",
+            "type": "object",
+            "required": [
+              "type",
+              "properties",
+              "additionalProperties"
+            ],
+            "properties": {
+              "type": {
+                "const": "object"
+              },
               "properties": {
-                "environment": {
-                  "type": "string",
-                  "description": "Optional environment; must match this Bridge instance."
+                "type": "object",
+                "additionalProperties": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "type": {
+                          "const": "string"
+                        },
+                        "description": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "type": {
+                          "const": "integer"
+                        },
+                        "description": {
+                          "type": "string"
+                        },
+                        "minimum": {
+                          "type": "integer"
+                        },
+                        "maximum": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  ]
                 }
               },
-              "additionalProperties": false
-            }
+              "additionalProperties": {
+                "const": false
+              }
+            },
+            "additionalProperties": false
           },
           "annotations": {
             "type": "object"
@@ -64,7 +114,10 @@
                 "type": "boolean"
               },
               "handler": {
-                "const": "projects"
+                "enum": [
+                  "projects",
+                  "list"
+                ]
               },
               "transports": {
                 "type": "array",
@@ -82,8 +135,83 @@
               }
             }
           }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "name": {
+                  "const": "projects"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "x-bridge": {
+                  "properties": {
+                    "handler": {
+                      "const": "projects"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "name": {
+                  "const": "list"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "x-bridge": {
+                  "properties": {
+                    "handler": {
+                      "const": "list"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "uniqueItems": true,
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "const": "projects"
+              }
+            }
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "const": "list"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
         }
-      }
+      ]
     }
   }
 }

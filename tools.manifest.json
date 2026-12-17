@@ -30,6 +30,51 @@
         ],
         "authorization": "owner"
       }
+    },
+    {
+      "name": "list",
+      "description": "List files and directories within an authorized Bridge project or configured root.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional page offset; defaults to 0."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500,
+            "description": "Optional page size; defaults to 200."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "x-bridge": {
+        "enabled": true,
+        "handler": "list",
+        "transports": [
+          "mcp",
+          "rest"
+        ],
+        "authorization": "owner"
+      }
     }
   ]
 }

@@ -17,23 +17,38 @@ $bridgeUrl = parse_url($instance['api_url'], PHP_URL_PATH) ?: '/';
 $secretsRoot = rtrim($instance['secrets_root'], '/');
 $trace = array(array('file' => 'public/index.php', 'step' => 'php_reached', 'ok' => true));
 function bridge_respond($response) {
-    global $bridgeView, $trace, $bridgeUrl, $bridgeActions, $instance;
+    global $bridgeView, $trace, $bridgeUrl, $bridgeActions, $bridgeManifest, $instance;
     if (isset($response['requests'][2]['parameters'])) {
         if (!in_array('clone_repository', $bridgeActions, true)) unset($response['requests'][2]['parameters']['clone_repository']);
         if (!in_array('create_repository', $bridgeActions, true)) unset($response['requests'][2]['parameters']['create_repository']);
         if (!in_array('test', $bridgeActions, true)) unset($response['requests'][2]['parameters']['test']);
         if (!in_array('read', $bridgeActions, true)) unset($response['requests'][2]['parameters']['files']);
         if (!in_array('diff', $bridgeActions, true)) unset($response['requests'][2]['parameters']['git']);
-    }
-    if (isset($response['requests'][2]['parameters']['projects'])) {
-        if (in_array('projects', $bridgeActions, true)) {
-            $definition = bridge_manifest_projects(dirname(__DIR__));
-            $response['requests'][2]['parameters']['projects'] = [
-                'action'=>'projects', 'description'=>$definition['description'], 'inputSchema'=>$definition['inputSchema']
-            ];
-        } else {
-            unset($response['requests'][2]['parameters']['projects']);
+        // A disabled or missing manifest-managed file action must not appear in legacy discovery.
+        if (isset($response['requests'][2]['parameters']['files']['actions'])) {
+            $fileActions = $response['requests'][2]['parameters']['files']['actions'];
+            foreach ($fileActions as $i => $action) {
+                if (bridge_manifest_managed($action) && !in_array($action, $bridgeActions, true)) unset($fileActions[$i]);
+            }
+            $response['requests'][2]['parameters']['files']['actions'] = array_values($fileActions);
         }
+        // Replace legacy definitions for managed tools and add newly migrated definitions.
+        $managedCandidates = array_unique(array_merge(array_keys($response['requests'][2]['parameters']), array_keys($bridgeManifest)));
+        foreach ($managedCandidates as $action) {
+            if (!bridge_manifest_managed($action)) continue;
+            if (isset($bridgeManifest[$action]) && in_array($action, $bridgeActions, true)) {
+                $definition = $bridgeManifest[$action];
+                $response['requests'][2]['parameters'][$action] = [
+                    'action'=>$action, 'description'=>$definition['description'], 'inputSchema'=>$definition['inputSchema']
+                ];
+            } else {
+                unset($response['requests'][2]['parameters'][$action]);
+            }
+        }
+    }
+    if (isset($response['requests'][2]['project_selection']) && !in_array('projects', $bridgeActions, true)) {
+        unset($response['requests'][2]['project_selection']['discovery']);
+        $response['requests'][2]['project_selection']['description'] = 'Project discovery is unavailable in this instance. Secrets is not a project.';
     }
     if (isset($response['requests']) && empty($instance['allow_diagnostic_commands'])) {
         unset($response['requests'][1]);
@@ -60,14 +75,20 @@ if (!is_string($bridgeView) || !in_array($bridgeView, array('json', 'html'), tru
 $allowHttpDeployment = !empty($instance['allow_http_deployment']);
 $bridgeTests = array('php', 'socket', 'chain', 'ping', 'status', 'echo');
 $bridgeActions = isset($instance['permissions']) && is_array($instance['permissions']) ? $instance['permissions'] : array();
+$bridgeManifest = [];
 try {
-    $projectsDefinition = bridge_manifest_projects($bridgeRoot);
-    if (!$projectsDefinition['x-bridge']['enabled'] || !in_array('rest', $projectsDefinition['x-bridge']['transports'], true)) {
-        $bridgeActions = array_values(array_diff($bridgeActions, ['projects']));
-    }
+    $bridgeManifest = bridge_manifest_tools($bridgeRoot);
 } catch (RuntimeException $e) {
-    $bridgeActions = array_values(array_diff($bridgeActions, ['projects']));
+    // Fail closed for managed tools; unrelated legacy actions remain available.
 }
+foreach ($bridgeActions as $i => $action) {
+    if (!is_string($action) || !bridge_manifest_managed($action)) continue;
+    $definition = $bridgeManifest[$action] ?? null;
+    if (!$definition || !$definition['x-bridge']['enabled'] || !in_array('rest', $definition['x-bridge']['transports'], true)) {
+        unset($bridgeActions[$i]);
+    }
+}
+$bridgeActions = array_values($bridgeActions);
 $bridgeCommands = array('pwd', 'whoami', 'uname -s', 'python3 --version');
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && count($_GET) === 0) {
     header('Content-Type: application/json; charset=utf-8');
@@ -145,11 +166,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_SERVER['HTTP_X_BRIDGE_DEPLO
     if (!is_array($deploy) || !isset($deploy['action']) || !is_string($deploy['action']) || !bridge_core_allowed($instance, $deploy['action'])) {
         fail_bridge(400, 'Action is unavailable in this instance; consult discovery actions');
     }
-    if ($deploy['action'] === 'projects') {
+    if (bridge_manifest_managed($deploy['action'])) {
         $args = $deploy;
         unset($args['action']);
         // This principal is constructed only after validating the protected deployment token.
-        $result = bridge_manifest_execute_projects($bridgeRoot, $args, 'rest', $instance, ['deployment_token_validated'=>true]);
+        $result = bridge_manifest_execute($bridgeRoot, $deploy['action'], $args, 'rest', $instance, ['deployment_token_validated'=>true]);
     } else {
         $result = bridge_core_dispatch($bridgeRoot, $deploy);
     }

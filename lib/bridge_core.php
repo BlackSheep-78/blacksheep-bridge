@@ -56,10 +56,13 @@ function bridge_core_mcp_tools(string $root): array {
     foreach (['bridge_info'=>'Return non-sensitive adapter information.', 'private_ping'=>'Return synthetic authenticated data.', 'oauth_status'=>'Verify OAuth authentication.'] as $name=>$description) {
         $tools[] = ['name'=>$name,'description'=>$description,'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]];
     }
+    $registry = bridge_manifest_tools($root);
+    $instance = bridge_core_instance($root);
     foreach (bridge_core_actions() as $action) {
-        if ($action === 'projects') {
-            $definition = bridge_manifest_projects($root);
-            if ($definition['x-bridge']['enabled'] && in_array('mcp', $definition['x-bridge']['transports'], true)) {
+        if (bridge_manifest_managed($action)) {
+            $definition = $registry[$action] ?? null;
+            if ($instance !== null && bridge_core_allowed($instance, $action) &&
+                $definition !== null && $definition['x-bridge']['enabled'] && in_array('mcp', $definition['x-bridge']['transports'], true)) {
                 unset($definition['x-bridge']);
                 $tools[] = $definition;
             }
@@ -86,8 +89,8 @@ function bridge_core_mcp_call(string $root,string $name,array $args=[],?array $i
     if (!in_array($name,bridge_core_actions(),true)) return ['error'=>'Unknown tool'];
     $i=bridge_core_instance($root);
     if (!$i || !bridge_core_allowed($i,$name)) return ['error'=>'Action not authorized'];
-    if ($name === 'projects') {
-        $r = bridge_manifest_execute_projects($root, $args, 'mcp', $i, $identity);
+    if (bridge_manifest_managed($name)) {
+        $r = bridge_manifest_execute($root, $name, $args, 'mcp', $i, $identity);
         return ['text'=>json_encode($r,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'isError'=>($r['ok']??false)!==true];
     }
     // Unmigrated tools retain their existing execution gate.

@@ -1,53 +1,131 @@
 <?php
 declare(strict_types=1);
 
-/** Only projects is migrated in manifest version 1. No executable paths come from JSON. */
-function bridge_manifest_projects(string $root): array {
+/** Fixed allowlist of manifest-managed handlers and their supported arguments.
+ *  No executable paths or function names are selected from JSON.
+ */
+function bridge_manifest_handler_arguments(): array {
+    return [
+        'projects' => ['environment' => ['type' => 'string']],
+        'list' => [
+            'project' => ['type' => 'string'],
+            'path' => ['type' => 'string'],
+            'environment' => ['type' => 'string'],
+            'offset' => ['type' => 'integer', 'minimum' => 0],
+            'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 500],
+        ],
+    ];
+}
+
+function bridge_manifest_managed(string $name): bool {
+    return array_key_exists($name, bridge_manifest_handler_arguments());
+}
+
+function bridge_manifest_tools(string $root): array {
+    $allowed = bridge_manifest_handler_arguments();
     try {
         $raw = @file_get_contents($root . '/tools.manifest.json');
         if ($raw === false || strlen($raw) > 65536) throw new RuntimeException();
-        $manifest = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
-        if (!is_array($manifest) || ($manifest['manifestVersion'] ?? null) !== 1 ||
-            !is_array($manifest['tools'] ?? null) || count($manifest['tools']) !== 1) throw new RuntimeException();
-        $tool = $manifest['tools'][0] ?? null;
-        if (!is_array($tool) || ($tool['name'] ?? null) !== 'projects' ||
-            !is_string($tool['description'] ?? null) || trim($tool['description']) === '') throw new RuntimeException();
-        if (array_diff(array_keys($manifest), ['$schema','manifestVersion','tools']) ||
-            array_diff(array_keys($tool), ['name','description','inputSchema','annotations','x-bridge'])) throw new RuntimeException();
-        $schema = $tool['inputSchema'] ?? null;
-        // Supported arguments are deliberately bounded for this first migration.
-        if (!is_array($schema) || ($schema['type'] ?? null) !== 'object' ||
-            ($schema['additionalProperties'] ?? null) !== false ||
-            !is_array($schema['properties'] ?? null) ||
-            array_keys($schema['properties']) !== ['environment'] ||
-            ($schema['properties']['environment']['type'] ?? null) !== 'string' ||
-            array_diff(array_keys($schema), ['type','properties','additionalProperties'])) throw new RuntimeException();
-        $settings = $tool['x-bridge'] ?? null;
-        if (!is_array($settings) || !is_bool($settings['enabled'] ?? null) ||
-            ($settings['handler'] ?? null) !== 'projects' || ($settings['authorization'] ?? null) !== 'owner' ||
-            array_diff(array_keys($settings), ['enabled','handler','transports','authorization'])) throw new RuntimeException();
-        $transports = $settings['transports'] ?? null;
-        if (!is_array($transports) || !array_is_list($transports) || !$transports ||
-            count(array_unique($transports, SORT_REGULAR)) !== count($transports)) throw new RuntimeException();
-        foreach ($transports as $transport) if (!in_array($transport, ['mcp','rest'], true)) throw new RuntimeException();
-        if (isset($tool['annotations']) && !is_array($tool['annotations'])) throw new RuntimeException();
-        // JSON object fields must remain objects on the MCP wire, even when empty.
-        $tool['inputSchema']['properties'] = (object)$schema['properties'];
-        return $tool;
+        $manifest = json_decode($raw, false, 32, JSON_THROW_ON_ERROR);
+        if (!($manifest instanceof stdClass) || ($manifest->manifestVersion ?? null) !== 1 ||
+            array_diff(array_keys((array)$manifest), ['$schema','manifestVersion','tools']) ||
+            (property_exists($manifest, '$schema') && !is_string($manifest->{'$schema'})) ||
+            !is_array($manifest->tools ?? null) || !array_is_list($manifest->tools) ||
+            count($manifest->tools) < 1 || count($manifest->tools) > count($allowed)) {
+            throw new RuntimeException();
+        }
+        $registry = [];
+        foreach ($manifest->tools as $entry) {
+            if (!($entry instanceof stdClass) ||
+                array_diff(array_keys((array)$entry), ['name','description','inputSchema','annotations','x-bridge']) ||
+                !is_string($entry->name ?? null) ||
+                !array_key_exists($entry->name, $allowed) ||
+                array_key_exists($entry->name, $registry) ||
+                !is_string($entry->description ?? null) || trim($entry->description) === '') {
+                throw new RuntimeException();
+            }
+            $name = $entry->name;
+            $schema = $entry->inputSchema ?? null;
+            if (!($schema instanceof stdClass) ||
+                array_diff(array_keys((array)$schema), ['type','properties','additionalProperties']) ||
+                ($schema->type ?? null) !== 'object' ||
+                ($schema->additionalProperties ?? null) !== false ||
+                !(($schema->properties ?? null) instanceof stdClass)) {
+                throw new RuntimeException();
+            }
+            $properties = (array)$schema->properties;
+            $keys = array_keys($properties);
+            $expected = $allowed[$name];
+            if (array_diff($keys, array_keys($expected)) ||
+                array_diff(array_keys($expected), $keys)) throw new RuntimeException();
+            foreach ($properties as $key => $property) {
+                if (!($property instanceof stdClass) ||
+                    (property_exists($property, 'description') && !is_string($property->description))) {
+                    throw new RuntimeException();
+                }
+                $actual = (array)$property;
+                unset($actual['description']);
+                $required = $expected[$key];
+                ksort($actual);
+                ksort($required);
+                if ($actual !== $required) throw new RuntimeException();
+            }
+            $settings = $entry->{'x-bridge'} ?? null;
+            if (!($settings instanceof stdClass) ||
+                array_diff(array_keys((array)$settings), ['enabled','handler','transports','authorization']) ||
+                !is_bool($settings->enabled ?? null) ||
+                ($settings->handler ?? null) !== $name ||
+                ($settings->authorization ?? null) !== 'owner' ||
+                !is_array($settings->transports ?? null) ||
+                !array_is_list($settings->transports) ||
+                !$settings->transports) {
+                throw new RuntimeException();
+            }
+            $seen = [];
+            foreach ($settings->transports as $transport) {
+                if (!is_string($transport) || !in_array($transport, ['mcp','rest'], true) ||
+                    isset($seen[$transport])) throw new RuntimeException();
+                $seen[$transport] = true;
+            }
+            if (property_exists($entry, 'annotations') && !($entry->annotations instanceof stdClass)) {
+                throw new RuntimeException();
+            }
+            // Preserve the array-based PHP API and object-valued JSON wire properties.
+            $tool = (array)$entry;
+            $tool['inputSchema'] = (array)$schema;
+            $tool['inputSchema']['properties'] = $schema->properties;
+            $tool['x-bridge'] = (array)$settings;
+            $registry[$name] = $tool;
+        }
+        // Keep the deployed projects-only manifest valid during this refactor.
+        if (!isset($registry['projects'])) throw new RuntimeException();
+        return $registry;
     } catch (Throwable $e) {
         throw new RuntimeException('Tool manifest unavailable', 0, $e);
     }
 }
+function bridge_manifest_definition(string $root, string $name): array {
+    $tools = bridge_manifest_tools($root);
+    if (!isset($tools[$name])) throw new RuntimeException('Tool manifest unavailable');
+    return $tools[$name];
+}
+/** Compatibility wrapper for existing MCP/REST callers. */
+function bridge_manifest_projects(string $root): array {
+    return bridge_manifest_definition($root, 'projects');
+}
 
 /** Authenticated transport context is supplied by the adapter, never by request arguments. */
-function bridge_manifest_execute_projects(string $root, array $args, string $transport, array $instance, ?array $principal): array {
-    try { $tool = bridge_manifest_projects($root); }
+function bridge_manifest_execute(string $root, string $name, array $args, string $transport, array $instance, ?array $principal): array {
+    if (!bridge_manifest_managed($name)) return ['ok'=>false,'error'=>'Tool unavailable','_http'=>403];
+    try { $tools = bridge_manifest_tools($root); }
     catch (RuntimeException $e) { return ['ok'=>false,'error'=>'Tool manifest unavailable','_http'=>503]; }
+    if (!isset($tools[$name])) return ['ok'=>false,'error'=>'Tool unavailable','_http'=>403];
+    $tool = $tools[$name];
     $settings = $tool['x-bridge'];
     if (!$settings['enabled'] || !in_array($transport, $settings['transports'], true)) {
         return ['ok'=>false,'error'=>'Tool disabled for this transport','_http'=>403];
     }
-    if (!bridge_core_allowed($instance, 'projects')) return ['ok'=>false,'error'=>'Action not authorized','_http'=>403];
+    if (!bridge_core_allowed($instance, $name)) return ['ok'=>false,'error'=>'Action not authorized','_http'=>403];
     // OAuth currently admits one configured owner account at authorization time.
     // A deployment token is a privileged server credential, not an individual user identity.
     $authorized = $transport === 'mcp'
@@ -56,13 +134,27 @@ function bridge_manifest_execute_projects(string $root, array $args, string $tra
             && hash_equals($client, $principal['client_id']) && (int)($principal['expires_at'] ?? 0) > time()
         : $transport === 'rest' && ($principal['deployment_token_validated'] ?? false) === true;
     if (!$authorized) return ['ok'=>false,'error'=>'Action not authorized','_http'=>403];
-    $properties = (array)$tool['inputSchema']['properties'];
+    $properties = bridge_manifest_handler_arguments()[$name];
     foreach ($args as $key=>$value) {
-        if (!array_key_exists($key, $properties) || !is_string($value)) return ['ok'=>false,'error'=>'Invalid tool arguments','_http'=>400];
+        if (!array_key_exists($key, $properties)) return ['ok'=>false,'error'=>'Invalid tool arguments','_http'=>400];
+        $rule = $properties[$key];
+        $valid = match ($rule['type']) {
+            'string' => is_string($value),
+            'integer' => is_int($value)
+                && (!isset($rule['minimum']) || $value >= $rule['minimum'])
+                && (!isset($rule['maximum']) || $value <= $rule['maximum']),
+            default => false,
+        };
+        if (!$valid) return ['ok'=>false,'error'=>'Invalid tool arguments','_http'=>400];
     }
     if (isset($args['environment']) && $args['environment'] !== ($instance['environment'] ?? null)) {
         return ['ok'=>false,'error'=>'Environment mismatch','_http'=>400];
     }
     // Fixed handler allowlist: the manifest cannot select arbitrary PHP functions or commands.
-    return bridge_core_dispatch($root, ['action'=>'projects'] + $args);
+    return bridge_core_dispatch($root, ['action'=>$name] + $args);
+}
+
+/** Keep the pre-migration interface for the projects tool. */
+function bridge_manifest_execute_projects(string $root, array $args, string $transport, array $instance, ?array $principal): array {
+    return bridge_manifest_execute($root, 'projects', $args, $transport, $instance, $principal);
 }
