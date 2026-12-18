@@ -139,22 +139,18 @@ class WorkerProcessTests(Fixture):
 
 class AcceptanceJobTests(Fixture):
  def runner(self, fail=False):
-  repo=self.repos['dev'];folder=repo/'acceptance-tests';folder.mkdir()
-  (folder/'all-tests.json').write_text('{}')
-  (folder/'play.py').write_text('''import argparse,json,time
-from pathlib import Path
-p=argparse.ArgumentParser();p.add_argument('--playbook');p.add_argument('--results-dir');p.add_argument('--color');p.add_argument('--group');p.add_argument('--include-live',action='store_true');p.add_argument('--dry-run',action='store_true');a=p.parse_args()
-r=Path(a.results_dir);r.mkdir(parents=True,exist_ok=True)
-(r/'started').write_text('ready')
+  repo=self.repos['dev'];folder=repo/'testing';(folder/'playbooks').mkdir(parents=True)
+  (folder/'tests.json').write_text('{"tests":[]}')
+  (folder/'playbooks'/'acceptance.json').write_text('{"name":"acceptance"}')
+  (folder/'play.py').write_text("""import argparse,time
+p=argparse.ArgumentParser();p.add_argument('--playbook');p.add_argument('--host');p.add_argument('--dry-run',action='store_true');a=p.parse_args()
+assert a.playbook=='acceptance' and a.host=='dev'
 print('runner progress',flush=True)
-time.sleep(.3)
-if not a.dry_run:
- (r/'playbooks').mkdir()
- (r/'playbooks'/'summary.json').write_text(json.dumps({'hosts':[],'successful':SUCCESS,'selected_group':a.group,'include_live':a.include_live}))
-raise SystemExit(0 if SUCCESS else 1)
-'''.replace('SUCCESS','False' if fail else 'True'))
+time.sleep(.2)
+raise SystemExit(FAIL)
+""".replace('FAIL','1' if fail else '0'))
   self.cmd('git','-C',str(repo),'config','user.name','Test');self.cmd('git','-C',str(repo),'config','user.email','test@example.invalid')
-  self.cmd('git','-C',str(repo),'add','acceptance-tests');self.cmd('git','-C',str(repo),'commit','-m','test runner')
+  self.cmd('git','-C',str(repo),'add','testing');self.cmd('git','-C',str(repo),'commit','-m','test runner')
   return self.managers['dev']
  def done(self,manager,response):
   for _ in range(500):
@@ -162,31 +158,24 @@ raise SystemExit(0 if SUCCESS else 1)
    if job['state'] not in ('running','queued'):return job
    time.sleep(.01)
   self.fail('Acceptance job did not finish')
- def test_acceptance_returns_results_and_passes_playbook_group(self):
-  manager=self.runner();job=self.done(manager,manager.request({'action':'test','suite':'acceptance','group':'dev','include_live':True}))
-  self.assertEqual(job['state'],'succeeded');self.assertEqual(job['results']['selected_group'],'dev');self.assertTrue(job['results']['include_live']);self.assertIn('runner progress',job['log_tail']);self.assertFalse(job['commit_changed'])
- def test_acceptance_failure_preserves_summary(self):
+ def test_acceptance_success_and_dry_run(self):
+  manager=self.runner()
+  for dry in (True,False):
+   job=self.done(manager,manager.request({'action':'test','suite':'acceptance','dry_run':dry}))
+   self.assertEqual(job['state'],'succeeded');self.assertIn('runner progress',job['log_tail'])
+ def test_acceptance_failure_and_no_install_receipt(self):
   manager=self.runner(True);job=self.done(manager,manager.request({'action':'test','suite':'acceptance'}))
-  self.assertEqual(job['state'],'failed');self.assertEqual(job['exit_code'],1);self.assertFalse(job['results']['successful'])
- def test_acceptance_dry_run_needs_no_report(self):
-  manager=self.runner();job=self.done(manager,manager.request({'action':'test','suite':'acceptance','dry_run':True}))
-  self.assertEqual(job['state'],'succeeded');self.assertNotIn('results',job)
- def test_acceptance_keeps_git_api_available_and_rejects_duplicate(self):
+  self.assertEqual(job['state'],'failed');self.assertEqual(job['exit_code'],1)
+  self.assertFalse((manager.state/('tested-blacksheep-bridge-'+job['commit']+'.json')).exists())
+ def test_acceptance_keeps_git_available_and_rejects_duplicate(self):
   manager=self.runner();response=manager.request({'action':'test','suite':'acceptance'})
   self.assertTrue(manager.request({'action':'git_status'})['ok'])
   with self.assertRaises(ValueError):manager.request({'action':'test','suite':'acceptance'})
   self.assertEqual(self.done(manager,response)['state'],'succeeded')
- def test_acceptance_validates_playbook_and_arguments(self):
+ def test_acceptance_rejects_live_and_unsafe_arguments(self):
   manager=self.runner()
-  for fields in ({'playbook':'../outside.json'},{'playbook':'install-bridge.sh'},{'group':'dev;echo bad'},{'include_live':'yes'},{'command':'sh'},{'suite':'unknown'}):
-   with self.assertRaises(ValueError):manager.request(dict({'action':'test','suite':'acceptance'},**fields))
-  link=manager.repo/'acceptance-tests'/'link.json';link.symlink_to(manager.repo/'acceptance-tests'/'all-tests.json')
-  with self.assertRaises(ValueError):manager.request({'action':'test','suite':'acceptance','playbook':'acceptance-tests/link.json'})
- def test_acceptance_does_not_create_install_receipt(self):
-  manager=self.runner();job=self.done(manager,manager.request({'action':'test','suite':'acceptance'}))
-  self.assertFalse((manager.state/('tested-blacksheep-bridge-'+job['commit']+'.json')).exists())
- def test_acceptance_respects_environment_and_permissions(self):
-  manager=self.runner()
+  for fields in ({'playbook':'all'},{'include_live':True},{'group':'dev'},{'dry_run':'yes'},{'command':'sh'}):
+   with self.assertRaises(ValueError):manager.request({'action':'test','suite':'acceptance',**fields})
   with self.assertRaises(ValueError):manager.request({'action':'test','suite':'acceptance','environment':'live'})
   manager.permissions=frozenset(m.DEPLOYMENT_ACTIONS)
   with self.assertRaises(ValueError):manager.request({'action':'test','suite':'acceptance'})
