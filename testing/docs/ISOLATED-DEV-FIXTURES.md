@@ -1,0 +1,53 @@
+# Isolated DEV fixture provisioning
+
+Status: deployment prerequisites identified; provisioning itself requires explicit local operator activation. Do not promote to LIVE based on this document.
+
+## Acceptance scope
+
+Latest verified DEV report on revision `7fbef747299a2db906d81a6d2c0897d21d6eac69`: 46 PASS, 11 FAIL (missing prerequisites), 3 SKIP. AT-API-0026, 0033, 0034, 0035 and 0040 now pass.
+
+| Cases | Disposable fixture requirement |
+| --- | --- |
+| 0038, 0039, 0041 | Registered independent checkout with staged, unstaged, and untracked canaries; local bare remote; scoped commit and push. |
+| 0042 | Non-fast-forward push and real authentication-denied push; independently readable remote for each. |
+| 0043, 0046 | Four independent pull checkouts: clean-behind, dirty, diverged, fetch failure; state/canary observation; clean successful fixture reused for lifecycle. |
+| 0044 | Three projects: manifest tests passing, failing, and unsupported. Observe actual receipt creation under the DEV job-state directory. |
+| 0045 | Six scenarios: existing real receipt, automatic test, installer failure, stale commit, absent installer, failing tests. |
+| 0047 | Two disposable projects registered on both DEV and isolated peer. Compare project and job boundary enforcement. |
+| 0049 | Ten distinct isolated endpoints exercising actual PHP config/token/socket failures and timeout/malformed backend replies. |
+| 0050 | Disposable authoring and deployment endpoints, independent state and tokens, shared local remote, harmless installer and protected secret canary. |
+
+## Guardrails
+
+- No real repository, GitHub project, LIVE service, production token, or real application checkout is used as a fixture.
+- DEV checkouts must be separate, independent and directly beneath `/srv/dev`, named `acceptance-fixture-*`. Local bare remotes, socket endpoints and peer services must be separate from existing projects. Never use public DNS or listen publicly for fixture endpoints.
+- The protected runtime configuration is `/srv/dev/blacksheep-bridge/var/config/instance.json` (schema 4). Preserve existing project entries. Only an explicit operator-controlled setup may register new fixtures. The existing remote API intentionally cannot write protected config, .git, or service environment.
+- Runtime fixture metadata must be supplied through a protected DEV-only environment file. Do not transmit tokens, secret canaries, or protected file contents through chat or reports.
+- Review dry-run output first. Refuse existing paths, symlinks, duplicate fixture names, or non-DEV instance configuration; never automatically remove existing repos.
+- Verify each seeded state with independent Git observations before running acceptance. Missing prerequisites remain failures.
+- Register, activate and observe each stage separately. No restart of LIVE is permitted.
+
+## Installer policy issue to resolve before AT-API-0045
+
+`Manager.install()` skips test receipt enforcement when `test_commands=[]`, while `Manager.test_commit()` resolves a repository test manifest for that same setting. Registry applies a global `auto_test_install` flag; DEV authoring does not automatically test by default. This is inconsistent with some AT-API-0045 expectations. Do not falsify a receipt or enable global auto-testing to make this case green. Decide the intended manifest receipt contract and exercise automatic installation on a properly isolated instance configured for it.
+
+## Endpoint fixtures
+
+Thirteen distinct non-LIVE, loopback-only URLs are required: one peer, ten failure scenarios, and two workflow roles. Use real Bridge PHP/worker code and separate fixture roots with fixture-only credentials; missing/invalid config and missing tokens must be genuine, socket fault listeners must produce actual backend unavailability, timeouts, or malformed replies. Validate metadata with `testing/fixture_preflight.py`, followed by real connectivity and behavior checks.
+
+The first implementation stage is local disposable Git fixtures. The endpoint stage is separate and must not be enabled until all roots and credentials are validated.
+
+## First-stage operator commands
+
+The new `testing/provision_git_fixtures.py` stages seven fresh disposable Git checkouts for AT-API-0038/0039/0041/0042/0043/0046. It was locally syntax-checked and self-tested with actual Git repositories and a loopback-only read service that denies push authentication. No real server data was changed in the local test.
+
+From the DEV Bridge checkout:
+
+```sh
+cd /srv/dev/blacksheep-bridge
+python3 testing/provision_git_fixtures.py
+python3 testing/provision_git_fixtures.py --self-test
+sudo python3 testing/provision_git_fixtures.py --apply
+```
+
+The apply command creates exclusively new paths, prints the protected registry fragment and EnvironmentFile locations, and prints the command for the fixture-only Git read service. It does **not** merge the active registry, load the runtime environment, start that service, or restart the DEV worker. The operator should review the output paths and then perform a separate, controlled activation. Keep generated fixture details and state private. Re-seed fresh disposable Git states for a subsequent complete run, rather than reusing mutated ones.
