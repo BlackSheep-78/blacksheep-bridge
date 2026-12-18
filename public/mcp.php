@@ -81,11 +81,25 @@ switch ($request['method']) {
 $responseJson = json_encode(['jsonrpc'=>'2.0','id'=>$id,'result'=>$result], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 if (getenv('BRIDGE_DEV_MCP_DIAGNOSTICS') === '1' && getenv('BRIDGE_ENV') === 'dev'
     && ($request['method'] ?? '') === 'tools/call' && ($params['name'] ?? '') === 'read') {
+    // Unique per HTTP request, unlike JSON-RPC IDs which clients may reuse.
+    $diagnosticId = bin2hex(random_bytes(8));
+    header('X-Bridge-Dev-Diagnostic-Id: ' . $diagnosticId);
+    $envelope = is_string($responseJson) ? json_decode($responseJson, true) : null;
+    $blocks = $envelope['result']['content'] ?? null;
+    $firstBlock = is_array($blocks) ? ($blocks[0] ?? null) : null;
     error_log('[bridge-dev-mcp] ' . json_encode([
-        'event' => 'mcp_read_http_body',
+        'event' => 'mcp_read_http_response',
+        'diagnostic_id' => $diagnosticId,
         'request_id_hash' => substr(hash('sha256', (string)$id), 0, 12),
+        'http_status' => http_response_code(),
+        'content_type' => 'application/json; charset=utf-8',
         'json_encode_ok' => $responseJson !== false,
         'http_body_bytes' => is_string($responseJson) ? strlen($responseJson) : 0,
+        'jsonrpc_ok' => is_array($envelope) && ($envelope['jsonrpc'] ?? null) === '2.0',
+        'result_present' => is_array($envelope) && array_key_exists('result', $envelope),
+        'content_block_count' => is_array($blocks) ? count($blocks) : null,
+        'first_block_type' => is_array($firstBlock) ? ($firstBlock['type'] ?? null) : null,
+        'first_block_text_bytes' => is_array($firstBlock) && is_string($firstBlock['text'] ?? null) ? strlen($firstBlock['text']) : null,
     ]));
 }
 echo $responseJson;
