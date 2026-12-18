@@ -12,7 +12,11 @@ class Test(run_legacy.Acceptance):
         digest = hashlib.sha256(expected).hexdigest()
         for extra in ({}, {'expected_sha256': None}, {'expected_sha256': 'invalid'}, {'expected_sha256': '0' * 64}):
             with self.subTest(version=extra.get('expected_sha256', 'missing')):
-                self.rejected(*self.management('write', path=path, content='must not overwrite', **extra), 422)
+                status, rejected = self.management('write', path=path, content='must not overwrite', **extra)
+                expected_status = 422 if extra.get('expected_sha256') == '0' * 64 else 400
+                self.rejected(status, rejected, expected_status)
+                if expected_status == 400:
+                    self.assertEqual(rejected.get('error'), 'Invalid tool arguments')
                 status, result = self.management('read', path=path)
                 self.assertEqual(status, 200)
                 self.assertEqual(base64.b64decode(result['content'], validate=True), expected)

@@ -25,4 +25,6 @@ class Test(run_legacy.Acceptance):
         self.assertEqual(len(found), len(set(found)))
         for offset, limit in ((-1, 2), (0, 0), (0, 501), (True, 2)):
             with self.subTest(offset=offset, limit=limit):
-                self.rejected(*self.management('list', path=root, offset=offset, limit=limit), 422)
+                status, result = self.management('list', path=root, offset=offset, limit=limit)
+                self.rejected(status, result, 400)
+                self.assertEqual(result.get('error'), 'Invalid tool arguments')

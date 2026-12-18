@@ -26,7 +26,7 @@ class Test(run_legacy.Acceptance):
     
             def git(self, *args):
                 case.assertNotIn('commit', args, 'Conflict protection attempted a commit')
-                if args[:2] == ('add', '--'):
+                if args[:2] == ('add', '--') or args[:3] == ('add', '-f', '--'):
                     if self.scenario == 'staging_race':
                         (self.repo / 'selected.txt').write_text('changed during staging\n')
                     elif self.scenario == 'unexpected_staging':

@@ -22,7 +22,12 @@ class Test(run_legacy.Acceptance):
         for path in blocked:
             for action in ('read', 'write', 'list', 'scan', 'search', 'mkdir'):
                 with self.subTest(path=path, action=action):
-                    status, result = self.management(action, path=path, content='must not write', expected_sha256=original['sha256'], query='acceptance')
+                    fields = {'path': path}
+                    if action == 'write':
+                        fields.update(content='must not write', expected_sha256=original['sha256'])
+                    if action == 'search':
+                        fields['query'] = 'acceptance'
+                    status, result = self.management(action, **fields)
                     self.rejected(status, result, 422)
         status, final = self.management('read', path=link_root + '/target.txt')
         self.assertEqual(status, 200)

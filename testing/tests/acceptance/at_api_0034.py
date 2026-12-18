@@ -21,7 +21,11 @@ class Test(run_legacy.Acceptance):
         for i, (encoding, value) in enumerate(invalid):
             target = root + '/invalid-{}'.format(i)
             with self.subTest(example=i):
-                self.rejected(*self.management('write', path=target, create=True, encoding=encoding, content=value), 422)
+                status, rejected = self.management('write', path=target, create=True, encoding=encoding, content=value)
+                expected_status = 400 if i in (3, 4) else 422
+                self.rejected(status, rejected, expected_status)
+                if expected_status == 400:
+                    self.assertEqual(rejected.get('error'), 'Invalid tool arguments')
                 self.rejected(*self.management('read', path=target), 422)
         self.rejected(*self.management('write', path=path, expected_sha256=result['sha256'], encoding='base64', content=base64.b64encode(content + b'x').decode('ascii')), 422)
         status, final = self.management('read', path=path)
