@@ -57,10 +57,35 @@ switch ($request['method']) {
         if (!is_array($args) || ($args !== [] && array_is_list($args))) mcp_error($id,-32602,'Invalid tool arguments');
         $reply = bridge_core_mcp_call(dirname(__DIR__),$name,$args,$identity);
         if (isset($reply['error'])) mcp_error($id,-32602,$reply['error']);
+        // DEV-only, opt-in diagnostics. Never log payloads, paths, tokens or identities.
+        if (getenv('BRIDGE_DEV_MCP_DIAGNOSTICS') === '1'
+            && (getenv('BRIDGE_ENV') === 'dev')) {
+            $decoded = json_decode($reply['text'] ?? '', true);
+            $readOk = $name === 'read' && is_array($decoded) && ($decoded['ok'] ?? false) === true;
+            $meta = [
+                'event' => 'mcp_read_dispatch',
+                'request_id_hash' => substr(hash('sha256', (string)$id), 0, 12),
+                'read_ok' => $readOk,
+                'worker_content_present' => $readOk && is_string($decoded['content'] ?? null) && strlen($decoded['content']) > 0,
+                'worker_content_chars' => $readOk ? strlen((string)($decoded['content'] ?? '')) : 0,
+                'reply_text_bytes' => strlen((string)($reply['text'] ?? '')),
+            ];
+            if ($name === 'read') error_log('[bridge-dev-mcp] ' . json_encode($meta));
+        }
         $result = ['content'=>[['type'=>'text','text'=>$reply['text']]]];
         if (!empty($reply['isError'])) $result['isError']=true;
         break;
     default:
         mcp_error($id, -32601, 'Method not found');
 }
-echo json_encode(['jsonrpc'=>'2.0','id'=>$id,'result'=>$result], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+$responseJson = json_encode(['jsonrpc'=>'2.0','id'=>$id,'result'=>$result], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+if (getenv('BRIDGE_DEV_MCP_DIAGNOSTICS') === '1' && getenv('BRIDGE_ENV') === 'dev'
+    && ($request['method'] ?? '') === 'tools/call' && ($params['name'] ?? '') === 'read') {
+    error_log('[bridge-dev-mcp] ' . json_encode([
+        'event' => 'mcp_read_http_body',
+        'request_id_hash' => substr(hash('sha256', (string)$id), 0, 12),
+        'json_encode_ok' => $responseJson !== false,
+        'http_body_bytes' => is_string($responseJson) ? strlen($responseJson) : 0,
+    ]));
+}
+echo $responseJson;
