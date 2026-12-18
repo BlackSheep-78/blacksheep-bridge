@@ -51,3 +51,14 @@ sudo python3 testing/provision_git_fixtures.py --apply
 ```
 
 The apply command creates exclusively new paths, prints the protected registry fragment and EnvironmentFile locations, and prints the command for the fixture-only Git read service. It does **not** merge the active registry, load the runtime environment, start that service, or restart the DEV worker. The operator should review the output paths and then perform a separate, controlled activation. Keep generated fixture details and state private. Re-seed fresh disposable Git states for a subsequent complete run, rather than reusing mutated ones.
+
+## Activation of generated Git fixtures
+
+After successful provisioning, use the generated 12-character run ID. Pause other DEV clients and ensure no jobs are active. First verify the activation tool's local validation logic, then perform a read-only VPS preflight as root:
+
+```sh
+python3 testing/activate_git_fixtures.py --self-test
+sudo python3 testing/activate_git_fixtures.py --run RUN_ID
+```
+
+Only after preflight passes and the operator explicitly approves the short DEV-only maintenance window, repeat the second command with `--apply`. The activator validates the exact protected configuration, original worker identity, seven disposable checkout entries, and environment mapping. It creates a protected configuration backup, merges without replacing original projects, starts the fixed loopback read-only authentication fixture, loads the run-specific worker environment, and restarts the identified DEV deploy worker. It verifies the complete DEV registry and loaded fixture environment and attempts transaction rollback if activation fails. The self-test covers pure validation and merge logic, not the VPS systemd transaction; operator preflight and post-activation verification are required. No LIVE operation is included.
