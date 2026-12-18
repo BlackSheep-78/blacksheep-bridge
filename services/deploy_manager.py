@@ -153,6 +153,42 @@ class Manager:
         temp.write_text(json.dumps({'commit': commit, 'passed': True, 'job_id': job['job_id']}))
         temp.replace(receipt)
 
+    def validate_worktree_sources(self, job, commit):
+        """Read-only syntax preflight for an uncommitted Storm DEV checkout.
+
+        This is not a successful committed test and never issues an install receipt.
+        """
+        if self.environment != 'dev' or self.config.get('project') != 'blacksheep-storm':
+            raise ValueError('Worktree preflight is limited to Storm DEV')
+        import ast
+        import hashlib
+        import subprocess
+        paths = ('install.sh', 'deploy/check-dev-https.py',
+                 'tests/acceptance/test_https.py', 'tests/acceptance/test_bucket.py')
+        before = {}
+        for name in paths:
+            with Files(self.repo).parent(name):
+                file = self.repo / name
+                if file.is_symlink() or not file.is_file():
+                    raise ValueError('Missing or redirected preflight source: ' + name)
+                before[name] = hashlib.sha256(file.read_bytes()).hexdigest()
+        if self.git('rev-parse', 'HEAD') != commit:
+            raise ValueError('HEAD changed before preflight')
+        with (self.state / (job['job_id'] + '.log')).open('ab') as log:
+            check = subprocess.run(['/bin/bash', '-n', str(self.repo / 'install.sh')],
+                                   cwd=str(self.repo), stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=subprocess.STDOUT, timeout=30)
+            if check.returncode:
+                raise RuntimeError('Installer syntax preflight failed')
+            for name in paths[1:]:
+                ast.parse((self.repo / name).read_text(encoding='utf-8'), filename=name)
+        after = {name: hashlib.sha256((self.repo / name).read_bytes()).hexdigest()
+                 for name in paths}
+        if before != after or self.git('rev-parse', 'HEAD') != commit:
+            raise ValueError('Sources changed during preflight')
+        job.update(commit=commit, preflight='passed', file_sha256=after)
+        job['trace'].append(trace_event('worktree_syntax_preflight_passed'))
+
     def install(self, job, commit):
         receipt = self.state / ('tested-' + self.config.get('project', 'blacksheep-bridge') + '-' + commit + '.json')
         if self.config.get('test_commands') is not None and not self.config['test_commands']:
@@ -405,8 +441,10 @@ class Manager:
                 raise ValueError('Worker update is in progress; poll its existing job status')
         if op == 'test' and data.get('suite') == 'acceptance':
             return self.acceptance_request(data)
-        if op == 'test' and data.get('suite', 'internal') != 'internal':
-            raise ValueError('suite must be internal or acceptance')
+        if op == 'test' and data.get('suite', 'internal') not in ('internal', 'worktree_syntax'):
+            raise ValueError('suite must be internal, acceptance, or worktree_syntax')
+        if op == 'test' and data.get('suite') == 'worktree_syntax' and (self.environment != 'dev' or self.config.get('project') != 'blacksheep-storm'):
+            raise ValueError('Worktree syntax preflight is Storm DEV only')
         if op in ('git_status','diff'):
             with self.guard:
                 if self.active: raise ValueError('Another job is running')
@@ -465,6 +503,7 @@ class Manager:
             job = {'trace': [trace_event('job_queued')], 'job_id': uuid.uuid4().hex, 'project': self.config.get('project', 'blacksheep-bridge'), 'action': op, 'environment': environment, 'state': 'queued', 'created_at': time.time()}
             if op in ('test', 'install'):
                 job['requested_commit'] = commit
+                if op == 'test': job['suite'] = data.get('suite', 'internal')
             if op in ('create_repository', 'clone_repository'):
                 job['parameters'] = {k: data[k] for k in ('action', 'owner', 'name', 'private', 'description') if k in data}
             if op in ('commit','push'):
@@ -498,7 +537,7 @@ class Manager:
                 job.update(state='running', started_at=time.time())
                 self.save(job)
                 job.setdefault('trace', []).append(trace_event('job_started'))
-                self.validate_at(self.repo, clean=job['action'] not in ('commit','push'))
+                self.validate_at(self.repo, clean=job['action'] not in ('commit','push') and not (job['action'] == 'test' and job.get('suite') == 'worktree_syntax'))
                 job['trace'].append(trace_event('repository_validated'))
                 before = self.git('rev-parse', 'HEAD')
                 job['previous_commit'] = before
@@ -525,7 +564,9 @@ class Manager:
                 else:
                     if before != job['requested_commit']:
                         raise ValueError('Repository commit changed; run pull and review again')
-                    if job['action'] == 'test':
+                    if job['action'] == 'test' and job.get('suite') == 'worktree_syntax':
+                        self.validate_worktree_sources(job, before)
+                    elif job['action'] == 'test':
                         self.test_commit(job, before)
                         job.update(commit=before, tests='passed')
                         job['trace'].append(trace_event('instance_tests_passed'))
