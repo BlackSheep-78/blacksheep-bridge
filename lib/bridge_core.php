@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/tools_manifest.php';
+require_once __DIR__ . '/oauth_execution_policy.php';
 /**
  * Shared Bridge application transport. Both REST and MCP adapters may call
  * this function only AFTER their own authentication and authorization checks.
@@ -124,7 +125,7 @@ function bridge_core_mcp_call(string $root,string $name,array $args=[],?array $i
             'isError'=>($r['ok']??false)!==true];
     }
     // Unmigrated tools retain their existing execution gate.
-    if (getenv('BRIDGE_OAUTH_ALLOW_ACTIONS')!=='1') return ['error'=>'OAuth Bridge execution not enabled'];
+    if (!bridge_oauth_execution_allowed($i, $name, $identity)) return ['error'=>'OAuth Bridge execution not enabled'];
     if (array_key_exists('action',$args)) return ['error'=>'Action is selected by tool name'];
     if (isset($args['environment']) && $args['environment']!==($i['environment']??null)) return ['error'=>'Environment mismatch'];
     $r=bridge_core_dispatch($root,['action'=>$name]+$args);
