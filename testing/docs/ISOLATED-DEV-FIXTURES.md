@@ -4,7 +4,9 @@ Status: deployment prerequisites identified; provisioning itself requires explic
 
 ## Acceptance scope
 
-Latest verified DEV report on revision `7fbef747299a2db906d81a6d2c0897d21d6eac69`: 46 PASS, 11 FAIL (missing prerequisites), 3 SKIP. AT-API-0026, 0033, 0034, 0035 and 0040 now pass.
+Latest full DEV report on revision `7fbef747299a2db906d81a6d2c0897d21d6eac69`: 46 PASS, 11 FAIL (missing prerequisites), 3 SKIP. AT-API-0026, 0033, 0034, 0035 and 0040 now pass.
+
+The subsequent DEV-only targeted run of `acceptance-git-fixtures` on 2026-12-18 verified AT-API-0038, 0039, 0041, 0042, 0043 and 0046: 6 PASS, 0 FAIL, 0 SKIP; report `testing/reports/run-20261218T174855592272Z.json`. Across those runs, 52 of 60 distinct acceptance cases have passed, five remain unresolved (0044, 0045, 0047, 0049, 0050), and three remain recorded as skips in the full DEV report (0036, MCP-AUTH-0009, MCP-AUTH-0010). This is not a single complete passing acceptance run or a LIVE sign-off. The targeted playbook is committed as `5fa1b5515c4aab47de6902d63b657070faac133d` in DEV.
 
 | Cases | Disposable fixture requirement |
 | --- | --- |
