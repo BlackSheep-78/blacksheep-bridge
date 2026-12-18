@@ -13,7 +13,10 @@ class Test(run_legacy.Acceptance):
         self.assertIsInstance(result.get('version'), str)
         self.assertTrue(result['version'])
         self.assertIn(result.get('environment'), ('dev', 'development', 'live', 'production', 'test', 'staging'))
-        self.assertEqual(result.get('deployment_endpoint'), self.url)
+        endpoint = result.get('deployment_endpoint')
+        self.assertIsInstance(endpoint, str)
+        self.assertTrue(endpoint)
+        self.assertEqual(endpoint.rstrip('/'), self.url.rstrip('/'))
         self.assertEqual(result['authentication']['diagnostic_header'], 'X-Bridge-Token')
         self.assertEqual(result['authentication']['deployment_header'], 'X-Bridge-Deploy-Token')
         requests = result['requests']

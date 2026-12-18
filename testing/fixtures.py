@@ -19,7 +19,7 @@ def file_fixtures(url, acceptance, config_path=None):
     if config.get('api_url', '').rstrip('/') != url.rstrip('/'):
         yield
         return
-    if config.get('profile') != 'authoring':
+    if config.get('environment') != 'dev' or config.get('profile') != 'authoring':
         yield
         return
     root = Path(config['project_root'])

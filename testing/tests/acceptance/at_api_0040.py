@@ -9,7 +9,7 @@ class Test(run_legacy.Acceptance):
         status, discovery = self.request()
         self.assertEqual(status, 200)
         self.assertIs(discovery.get('ok'), True)
-        source = Path(__file__).resolve().parents[1] / 'services' / 'deploy_manager.py'
+        source = Path(__file__).resolve().parents[3] / 'services' / 'deploy_manager.py'
         spec = importlib.util.spec_from_file_location('bridge_acceptance_commit_worker', source)
         worker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(worker)

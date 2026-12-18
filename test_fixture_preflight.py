@@ -1,6 +1,10 @@
 import json
 import os
 import unittest
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from testing.fixtures import file_fixtures
 from unittest.mock import patch
 from testing.fixture_preflight import validate, REQUIRED_FAILURES
 
@@ -45,5 +49,31 @@ class FixturePreflightTests(unittest.TestCase):
         env['BRIDGE_TEST_WORKFLOW']=json.dumps(workflow)
         with patch.dict(os.environ,env,clear=True):
             with self.assertRaisesRegex(ValueError,'distinct'):validate('dev',LIVE)
+
+    def test_local_file_fixture_lifetime_and_dev_only(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary).resolve()
+            config=root/'blacksheep-bridge'/'var'/'config'/'instance.json'
+            config.parent.mkdir(parents=True)
+            data={'project_root':str(root),'api_url':'https://dev.example.invalid/','environment':'dev','profile':'authoring'}
+            config.write_text(json.dumps(data))
+            acceptance=SimpleNamespace(fixture_cleanup_root=None)
+            with patch.dict(os.environ,{},clear=True):
+                with file_fixtures('https://dev.example.invalid',acceptance,config):
+                    self.assertEqual(os.environ['BRIDGE_TEST_ALLOW_FIXTURES'],'1')
+                    fixture=root/os.environ['BRIDGE_TEST_LINK_FIXTURE']
+                    self.assertEqual(acceptance.fixture_cleanup_root,root)
+                    self.assertTrue((fixture/'symlink-file').is_symlink())
+                    self.assertEqual((fixture/'hardlink-target').stat().st_ino,(fixture/'hardlink-file').stat().st_ino)
+                self.assertFalse(fixture.exists())
+                self.assertNotIn('BRIDGE_TEST_ALLOW_FIXTURES',os.environ)
+                self.assertNotIn('BRIDGE_TEST_LINK_FIXTURE',os.environ)
+                self.assertIsNone(acceptance.fixture_cleanup_root)
+                with file_fixtures('https://other.example.invalid',acceptance,config):
+                    self.assertNotIn('BRIDGE_TEST_ALLOW_FIXTURES',os.environ)
+                data['environment']='live'
+                config.write_text(json.dumps(data))
+                with file_fixtures('https://dev.example.invalid',acceptance,config):
+                    self.assertNotIn('BRIDGE_TEST_ALLOW_FIXTURES',os.environ)
 
 if __name__=='__main__':unittest.main()

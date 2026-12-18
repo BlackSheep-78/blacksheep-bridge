@@ -11,6 +11,11 @@ import play_legacy
 sys.modules['play']=play_legacy
 import test_playbook
 from history import RecordedResult,redact
+from contextlib import nullcontext
+from fixtures import file_fixtures
+
+# Only these file cases need automatic local, disposable fixture authorization.
+FILE_FIXTURE_IDS = frozenset(f'AT-API-{n:04d}' for n in (26, *range(28,36)))
 
 def main():
     p=argparse.ArgumentParser()
@@ -91,13 +96,23 @@ def main():
                 sys.path.pop(0)
             if t['category']=='acceptance':mod.Test.url=target_url
             stream=io.StringIO();start=time.monotonic()
-            result=unittest.TextTestRunner(stream=stream,verbosity=1,resultclass=RecordedResult).run(
-                unittest.TestSuite([mod.Test(t['source_method'])]))
+            fixture_context = file_fixtures(target_url, mod.Test) if host == 'dev' and t['category'] == 'acceptance' and t['id'] in FILE_FIXTURE_IDS else nullcontext()
+            result=None
+            try:
+                with fixture_context:
+                    result=unittest.TextTestRunner(stream=stream,verbosity=1,resultclass=RecordedResult).run(
+                        unittest.TestSuite([mod.Test(t['source_method'])]))
+            except (OSError,ValueError,TypeError,KeyError) as error:
+                # A fixture prerequisite or cleanup failure is a failed case, not an aborted suite.
+                outcome='FAIL'
+                details=redact('Fixture preparation/cleanup failed: '+str(error))
+                result=None
+            else:
+                outcome='FAIL' if not result.wasSuccessful() else 'SKIP' if result.skipped else 'PASS'
+                details=redact(stream.getvalue()) if outcome=='FAIL' else ''
+                if outcome=='SKIP':
+                    details=redact('; '.join(str(reason) for _,reason in result.skipped))
             duration=round(time.monotonic()-start,3)
-            outcome='FAIL' if not result.wasSuccessful() else 'SKIP' if result.skipped else 'PASS'
-            details=redact(stream.getvalue()) if outcome=='FAIL' else ''
-            if outcome=='SKIP':
-                details=redact('; '.join(str(reason) for _,reason in result.skipped))
             if outcome in ('FAIL','SKIP'):
                 print('  DIAGNOSTIC:',t['id'],'status=',outcome,flush=True)
                 print('  Reason:',details or 'No details provided',flush=True)
