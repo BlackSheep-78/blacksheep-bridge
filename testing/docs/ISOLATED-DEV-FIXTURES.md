@@ -6,7 +6,7 @@ Status: deployment prerequisites identified; provisioning itself requires explic
 
 Latest full DEV report on revision `7fbef747299a2db906d81a6d2c0897d21d6eac69`: 46 PASS, 11 FAIL (missing prerequisites), 3 SKIP. AT-API-0026, 0033, 0034, 0035 and 0040 now pass.
 
-The subsequent DEV-only targeted run of `acceptance-git-fixtures` on 2026-12-18 verified AT-API-0038, 0039, 0041, 0042, 0043 and 0046: 6 PASS, 0 FAIL, 0 SKIP; report `testing/reports/run-20261218T174855592272Z.json`. Across those runs, 52 of 60 distinct acceptance cases have passed, five remain unresolved (0044, 0045, 0047, 0049, 0050), and three remain recorded as skips in the full DEV report (0036, MCP-AUTH-0009, MCP-AUTH-0010). This is not a single complete passing acceptance run or a LIVE sign-off. The targeted playbook is committed as `5fa1b5515c4aab47de6902d63b657070faac133d` in DEV.
+The subsequent DEV-only targeted run of `acceptance-git-fixtures` on 2026-12-18 verified AT-API-0038, 0039, 0041, 0042, 0043 and 0046: 6 PASS, 0 FAIL, 0 SKIP; report `testing/reports/run-20261218T174855592272Z.json`. A later targeted DEV run also passed AT-API-0044 (report `testing/reports/run-20261218T182154350424Z.json`). Across these three recorded runs, 53 of 60 distinct acceptance cases have passed; four remain unresolved (0045, 0047, 0049, 0050), and three remain recorded as skips in the full DEV report (0036, MCP-AUTH-0009, MCP-AUTH-0010). This is not a single complete passing acceptance run or a LIVE sign-off. The targeted playbook is committed as `5fa1b5515c4aab47de6902d63b657070faac133d` in DEV.
 
 | Cases | Disposable fixture requirement |
 | --- | --- |
@@ -29,9 +29,9 @@ The subsequent DEV-only targeted run of `acceptance-git-fixtures` on 2026-12-18 
 - Verify each seeded state with independent Git observations before running acceptance. Missing prerequisites remain failures.
 - Register, activate and observe each stage separately. No restart of LIVE is permitted.
 
-## Installer policy issue to resolve before AT-API-0045
+## Installer policy resolved in source; AT-API-0045 still pending
 
-`Manager.install()` skips test receipt enforcement when `test_commands=[]`, while `Manager.test_commit()` resolves a repository test manifest for that same setting. Registry applies a global `auto_test_install` flag; DEV authoring does not automatically test by default. This is inconsistent with some AT-API-0045 expectations. Do not falsify a receipt or enable global auto-testing to make this case green. Decide the intended manifest receipt contract and exercise automatic installation on a properly isolated instance configured for it.
+Installed DEV revision `2387f91c3251acc1e6a8429b422f43f7497c51e7` fixes manifest test-receipt enforcement. All 109 internal tests passed, including explicit missing/invalid receipt refusal, receipt preservation, automatic test success and failure, and genuinely testless applications. The running DEV worker was verified at that commit, with all ten disposable fixtures and five existing projects still registered. The normal DEV authoring configuration remains explicit-test-first. Automatic installation tests must run only on a separate fixture instance configured for that policy, not by altering the normal DEV or LIVE policy. A real, previously successful test job must create the pre-existing receipt; never fabricate one. AT-API-0045 end-to-end acceptance has not yet been claimed.
 
 ## Endpoint fixtures
 
