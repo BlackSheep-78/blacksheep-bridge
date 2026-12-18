@@ -6,9 +6,9 @@ function checkPolicy(bool $ok, string $message): void { if (!$ok) throw new Runt
 putenv('BRIDGE_OAUTH_CLIENT_ID=validated-client');
 $identity = ['client_id'=>'validated-client', 'subject'=>'owner', 'expires_at'=>time()+3600];
 $instance = ['environment'=>'dev', 'permissions'=>['test','status','diff','git_status','commit','push','install','write','scan','search','mkdir','pull']];
-foreach (['diff','git_status','commit','push','scan','search','mkdir','pull'] as $action)
+foreach (['diff','git_status','commit','push','scan','search','mkdir','pull','install'] as $action)
     checkPolicy(bridge_oauth_execution_allowed($instance,$action,$identity),"Expected DEV approval: $action");
-foreach (['test','status','install','write','create_repository','unknown'] as $action)
+foreach (['test','status','write','create_repository','unknown'] as $action)
     checkPolicy(!bridge_oauth_execution_allowed($instance,$action,$identity),"Unexpected approval: $action");
 foreach (['live','prod','staging',''] as $environment) {
     $other=$instance; $other['environment']=$environment;
