@@ -110,6 +110,19 @@ function bridge_core_mcp_call(string $root,string $name,array $args=[],?array $i
         return ['text'=>'Bridge test result:\n'.json_encode($r,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),
             'isError'=>($r['ok']??false)!==true];
     }
+    // DEV-only read-only status lookup for existing test jobs.
+    if ($name === 'status' && ($i['environment'] ?? null) === 'dev') {
+        if (array_diff(array_keys($args), ['environment','project','job_id'])) return ['error'=>'Unsupported status argument'];
+        if (isset($args['environment']) && $args['environment'] !== 'dev') return ['error'=>'Environment mismatch'];
+        if (!isset($args['project']) || !is_string($args['project']) ||
+            !preg_match('/^[a-z][a-z0-9-]{1,63}$/D', $args['project'])) return ['error'=>'Registered project required'];
+        if (!isset($args['job_id']) || !is_string($args['job_id']) ||
+            !preg_match('/^[a-f0-9]{32}$/D', $args['job_id'])) return ['error'=>'Valid test job ID required'];
+        $r = bridge_core_dispatch($root, ['action'=>'status','environment'=>'dev',
+            'project'=>$args['project'],'job_id'=>$args['job_id']]);
+        return ['text'=>'Bridge test status result:\n'.json_encode($r,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),
+            'isError'=>($r['ok']??false)!==true];
+    }
     // Unmigrated tools retain their existing execution gate.
     if (getenv('BRIDGE_OAUTH_ALLOW_ACTIONS')!=='1') return ['error'=>'OAuth Bridge execution not enabled'];
     if (array_key_exists('action',$args)) return ['error'=>'Action is selected by tool name'];
