@@ -198,11 +198,11 @@ class Manager:
                 self.test_commit(job, commit)
             else:
                 raise ValueError('Run a successful local test job for this exact commit before installation')
-        if self.worker_revision is not None:
-            worker_files = ('services/deploy_manager.py', 'services/worker_update.py', 'services/repository_provision.py', 'services/file_access.py', 'install-deploy.sh', 'deploy/blacksheep-deploy.service')
-            if self.git('diff', '--name-only', self.worker_revision, commit, '--', *worker_files):
-                self.start_worker_update(job)
-                return
+        # A successful Bridge install must agree with the reported running revision.
+        # New runtime dependencies cannot be reliably enumerated in a file allowlist.
+        if self.config.get('project', 'blacksheep-bridge') == 'blacksheep-bridge' and self.worker_revision != commit:
+            self.start_worker_update(job)
+            return
         self.execute_installer(job, self.repo)
         health_trace = self.health() if self.config.get('project', 'blacksheep-bridge') == 'blacksheep-bridge' else []
         if isinstance(health_trace, list): job['trace'].extend(health_trace)

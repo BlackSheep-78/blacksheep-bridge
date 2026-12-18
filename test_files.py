@@ -99,7 +99,7 @@ class GitAuthoringTests(Fixture):
    with self.assertRaises(ValueError):manager.request({'action':action})
  def test_live_install_runs_own_tests_internally(self):
   manager=self.managers['live'];manager.permissions=frozenset(m.DEPLOYMENT_ACTIONS);manager.config['auto_test_install']=True
-  commit=self.commit('update','echo Live > installed\n');self.assertEqual(self.wait('live','pull')['state'],'succeeded');job=self.wait('live','install',commit=commit)
+  commit=self.commit('update','echo Live > installed\n');self.assertEqual(self.wait('live','pull')['state'],'succeeded');manager.worker_revision=commit;job=self.wait('live','install',commit=commit)
   self.assertEqual(job['state'],'succeeded',job);self.assertEqual(self.head('dev'),self.initial)
 
 class RegistryPermissionTests(unittest.TestCase):

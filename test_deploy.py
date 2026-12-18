@@ -36,13 +36,13 @@ class Fixture(unittest.TestCase):
   commit=self.commit('update','echo New > installed\n');self.assertEqual(self.wait(env,'pull')['state'],'succeeded');self.assertEqual(self.wait(env,'test',commit=commit)['state'],'succeeded');return commit
 class IsolationTests(Fixture):
  def test_dev_updates_only_itself(self):
-  commit=self.prepare('dev');self.assertEqual(self.wait('dev','install',commit=commit)['state'],'succeeded');self.assertEqual(self.head('live'),self.initial)
+  commit=self.prepare('dev');self.managers['dev'].worker_revision=commit;self.assertEqual(self.wait('dev','install',commit=commit)['state'],'succeeded');self.assertEqual(self.head('live'),self.initial)
   self.assertTrue((self.repos['dev']/'installed').exists());self.assertFalse((self.repos['live']/'installed').exists())
  def test_live_updates_only_itself(self):
-  commit=self.prepare('live');self.assertEqual(self.wait('live','install',commit=commit)['state'],'succeeded');self.assertEqual(self.head('dev'),self.initial)
+  commit=self.prepare('live');self.managers['live'].worker_revision=commit;self.assertEqual(self.wait('live','install',commit=commit)['state'],'succeeded');self.assertEqual(self.head('dev'),self.initial)
   self.assertTrue((self.repos['live']/'installed').exists());self.assertFalse((self.repos['dev']/'installed').exists())
  def test_peer_checkout_can_be_absent(self):
-  shutil.rmtree(self.repos['live']);commit=self.prepare('dev');self.assertEqual(self.wait('dev','install',commit=commit)['state'],'succeeded')
+  shutil.rmtree(self.repos['live']);commit=self.prepare('dev');self.managers['dev'].worker_revision=commit;self.assertEqual(self.wait('dev','install',commit=commit)['state'],'succeeded')
  def test_other_environment_rejected_for_all_actions(self):
   for env,manager in self.managers.items():
    for action in ('pull','test','install','status'):
@@ -62,7 +62,7 @@ class IsolationTests(Fixture):
   (self.author/'services').mkdir();(self.author/'services/deploy_manager.py').write_text('# changed\n');commit=self.prepare('dev');job=self.wait('dev','install',commit=commit)
   self.assertEqual(job['state'],'failed');self.assertIn('manual bootstrap',job['error'])
  def test_installer_failure_does_not_change_peer(self):
-  commit=self.commit('failure','exit 7\n');self.wait('dev','pull');self.wait('dev','test',commit=commit);job=self.wait('dev','install',commit=commit)
+  commit=self.commit('failure','exit 7\n');self.wait('dev','pull');self.wait('dev','test',commit=commit);self.managers['dev'].worker_revision=commit;job=self.wait('dev','install',commit=commit)
   self.assertEqual(job['state'],'failed');self.assertEqual(job['installer_exit_code'],7);self.assertEqual(self.head('live'),self.initial)
  def test_concurrent_job_refused(self):
   self.managers['dev'].active='busy'
@@ -182,6 +182,21 @@ raise SystemExit(FAIL)
   with self.assertRaises(ValueError):manager.request({'action':'test','suite':'acceptance'})
 
 class WorkerUpdateTests(Fixture):
+ def test_new_bridge_commit_refreshes_worker_even_without_known_worker_file_changes(self):
+  manager=self.managers['dev'];commit=self.prepare('dev');job={'trace':[]}
+  with patch.object(manager,'start_worker_update') as updater,patch.object(manager,'execute_installer') as installer:
+   manager.install(job,commit)
+  updater.assert_called_once_with(job);installer.assert_not_called()
+ def test_same_bridge_commit_uses_normal_installer(self):
+  manager=self.managers['dev'];manager.test_commit({},self.initial);job={'trace':[]}
+  with patch.object(manager,'start_worker_update') as updater,patch.object(manager,'execute_installer') as installer:
+   manager.install(job,self.initial)
+  updater.assert_not_called();installer.assert_called_once_with(job,manager.repo);self.assertEqual(job['commit'],self.initial)
+ def test_other_project_install_does_not_refresh_bridge_worker(self):
+  manager=self.managers['dev'];commit=self.prepare('dev');manager.config.update(project='blacksheep-storm',test_commands=[]);job={'trace':[]}
+  with patch.object(manager,'start_worker_update') as updater,patch.object(manager,'execute_installer') as installer:
+   manager.install(job,commit)
+  updater.assert_not_called();installer.assert_called_once_with(job,manager.repo);self.assertEqual(job['health_check'],'not_configured')
  def job(self):
   return {'job_id':'e'*32,'action':'install','environment':'dev','state':'running','requested_commit':self.initial,'trace':[]}
  def helper(self):
