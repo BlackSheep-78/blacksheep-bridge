@@ -297,7 +297,13 @@ class Manager:
         author=request.get('author') or self.config.get('git_author')
         if not isinstance(author,dict) or not all(isinstance(author.get(k),str) and author[k] and len(author[k])<=200 and not any(ord(c)<32 for c in author[k]) for k in ('name','email')):
             raise ValueError('Provide author.name and author.email for this commit')
-        self.git('add','--',*paths)
+        # Force-stage only explicitly reviewed, ordinary files; never directories or symlinks.
+        for path in paths:
+            parts(path)
+            target = self.repo / path
+            if target.is_symlink() or not target.is_file():
+                raise ValueError('Commit path must be a regular file: ' + path)
+        self.git('add','-f','--',*paths)
         staged=[p for p in self.git('diff','--cached','--name-only','-z').split('\0') if p]
         for path in staged: parts(path)
         if any(p not in paths for p in staged): raise ValueError('Unexpected staged paths; commit refused')
