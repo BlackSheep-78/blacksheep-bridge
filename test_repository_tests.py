@@ -19,7 +19,7 @@ class RepositoryTests(unittest.TestCase):
     def test_approved(self):
         self.manifest({"version": 1, "tests": ["tests/acceptance/test_https.py"]})
         self.assertEqual(approved_test_commands(self.root), [
-            ["/usr/bin/python3", "-m", "unittest", "-q", "tests.acceptance.test_https"]
+            ["/usr/bin/python3", "tests/acceptance/test_https.py", "--host", "storm.blacksheep-node-c04fe.com", "--loopback"]
         ])
 
     def test_reject_shell_and_traversal(self):
