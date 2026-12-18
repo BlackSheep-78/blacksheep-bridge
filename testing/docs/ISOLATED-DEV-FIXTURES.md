@@ -103,3 +103,15 @@ sudo -u www-data -- python3 testing/at45_fixture_harness.py --bridge-source /srv
 ```
 
 The first command exercises actual worker behavior; all six cases passed locally through Registry/Manager (the local execution environment lacked Unix socket access and PHP). That is not REST acceptance. The second runs the unchanged AT-API-0045 against an actual temporary loopback PHP endpoint and independent Bridge worker, using a synthetic token and exact test runner. It requires PHP CLI and Unix socket access. The temporary authoring-profile worker has automatic testing enabled specifically to exercise that policy; this run does not establish a deployed LIVE or normal DEV authoring policy check. The normal DEV explicit-receipt policy has separate internal verification. Only record AT-API-0045 as passed if the real acceptance runner reports PASS, not merely the worker self-test. All temporary services and fixtures are cleaned up afterward.
+
+## AT-API-0049 private backend fault harness
+
+`testing/at49_fault_harness.py` creates eleven distinct disposable loopback PHP endpoints using copied Bridge source, private configuration, and synthetic credentials. Ten endpoints exercise the exact acceptance contract: missing or invalid configuration, absent diagnostic or management token, unavailable diagnostic or management socket, timeout on each socket, and malformed reply from each socket. The discovery endpoint does not imply full backend health. No active registry, systemd service, Apache configuration, real token, DEV or LIVE service is modified.
+
+```sh
+cd /srv/dev/blacksheep-bridge
+sudo -u www-data -- python3 testing/at49_fault_harness.py --self-test
+sudo -u www-data -- python3 testing/at49_fault_harness.py --bridge-source /srv/dev/blacksheep-bridge --acceptance
+```
+
+All ten local plan and handler checks passed, but these did not open sockets or run PHP. Exact acceptance requires PHP CLI and Unix sockets on the VPS and a PASS from the unchanged AT-API-0049 acceptance runner. The temporary endpoints and fault listeners are cleaned up afterward.
