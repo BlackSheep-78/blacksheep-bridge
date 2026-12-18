@@ -443,7 +443,7 @@ class Manager:
             raise ValueError('Unsupported action')
         if op == 'install': self.discover_installer()
         if op == 'install' and not self.config.get('installer'): raise ValueError('No installer configured for this project')
-        if op == 'test' and self.config.get('test_commands') == []: raise ValueError('No tests configured for this project')
+        if op == 'test' and self.config.get('test_commands') == [] and not (self.repo / 'bridge-tests.json').is_file(): raise ValueError('No tests configured for this project')
         if op in ('commit','push'):
             if not isinstance(data.get('expected_head'),str) or not re.fullmatch(r'[0-9a-f]{40}',data['expected_head']):
                 raise ValueError('expected_head must be the full reviewed commit hash')
