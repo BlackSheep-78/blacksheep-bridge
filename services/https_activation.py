@@ -9,8 +9,12 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from services.https_manager import validate_https_plan
-from services.https_vhost import render_dev_vhost
+try:
+    from .https_manager import validate_https_plan
+    from .https_vhost import render_dev_vhost
+except ImportError:
+    from https_manager import validate_https_plan
+    from https_vhost import render_dev_vhost
 
 CERT_ROOT = Path("/etc/letsencrypt/live")
 SITES = Path("/etc/apache2/sites-available")

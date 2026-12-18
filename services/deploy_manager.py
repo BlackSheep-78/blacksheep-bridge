@@ -18,8 +18,8 @@ import contextlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_access import Files, parts, MAX_REQUEST_BYTES
 
-AUTHORING_ACTIONS = ('clone_repository','create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','diff','commit','push')
-DEPLOYMENT_ACTIONS = ('clone_repository','projects','status','pull','install')
+AUTHORING_ACTIONS = ('https_activate','clone_repository','create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','diff','commit','push')
+DEPLOYMENT_ACTIONS = ('https_activate','clone_repository','projects','status','pull','install')
 FILE_ACTIONS = ('list','scan','read','search','write','mkdir')
 
 def trace_event(step, ok=True, file='services/deploy_manager.py'):
@@ -439,7 +439,7 @@ class Manager:
             raise ValueError('This instance serves only environment=' + self.environment)
         op = data.get('action')
         if op not in self.permissions: raise ValueError('Action is not permitted by this instance configuration')
-        if op in ('create_repository', 'clone_repository', 'pull', 'test', 'install', 'commit', 'push') and (self.state / 'worker-update.pending').exists():
+        if op in ('https_activate', 'create_repository', 'clone_repository', 'pull', 'test', 'install', 'commit', 'push') and (self.state / 'worker-update.pending').exists():
             pending_id = (self.state / 'worker-update.pending').read_text()
             if re.fullmatch(r'[0-9a-f]{32}', pending_id):
                 self.recover_worker_update(json.loads((self.state / (pending_id + '.json')).read_text()))
@@ -483,10 +483,17 @@ class Manager:
                 raise ValueError('Repository provisioning belongs to the Bridge project')
             from repository_provision import validate
             validate(data)
-        if op not in ('create_repository', 'clone_repository', 'pull', 'test', 'install', 'commit', 'push'):
+        if op not in ('https_activate', 'create_repository', 'clone_repository', 'pull', 'test', 'install', 'commit', 'push'):
             raise ValueError('Unsupported action')
         if op == 'install': self.discover_installer()
         if op == 'install' and not self.config.get('installer'): raise ValueError('No installer configured for this project')
+        if op == 'https_activate':
+            if 'https_activate' not in self.permissions: raise ValueError('HTTPS activation permission required')
+            if self.environment != 'dev': raise ValueError('DEV only')
+            if not isinstance(data.get('hostname'), str) or not isinstance(data.get('certificate_directory'), str):
+                raise ValueError('hostname and certificate_directory required')
+            from https_manager import validate_https_plan
+            validate_https_plan(self.registry_config, self.config['project'], data['hostname'])
         if op == 'test' and self.config.get('test_commands') == [] and not (self.repo / 'bridge-tests.json').is_file(): raise ValueError('No tests configured for this project')
         if op in ('commit','push'):
             if not isinstance(data.get('expected_head'),str) or not re.fullmatch(r'[0-9a-f]{40}',data['expected_head']):
@@ -501,17 +508,19 @@ class Manager:
             raise ValueError('This instance serves only environment=' + self.environment)
         environment = self.environment
         commit = data.get('commit')
-        if op in ('test', 'install') and (not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)):
+        if op in ('test', 'install', 'https_activate') and (not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40}', commit)):
             raise ValueError('Test/install requires the full commit hash returned by this instance pull')
         with self.guard:
             if self.active:
                 raise ValueError('Another deployment job is running')
             job = {'trace': [trace_event('job_queued')], 'job_id': uuid.uuid4().hex, 'project': self.config.get('project', 'blacksheep-bridge'), 'action': op, 'environment': environment, 'state': 'queued', 'created_at': time.time()}
-            if op in ('test', 'install'):
+            if op in ('test', 'install', 'https_activate'):
                 job['requested_commit'] = commit
                 if op == 'test': job['suite'] = data.get('suite', 'internal')
             if op in ('create_repository', 'clone_repository'):
                 job['parameters'] = {k: data[k] for k in ('action', 'owner', 'name', 'private', 'description') if k in data}
+            if op == 'https_activate':
+                job['parameters'] = {k:data[k] for k in ('hostname','certificate_directory') if k in data}
             if op in ('commit','push'):
                 job['parameters']={k:data[k] for k in ('expected_head','expected_snapshot','paths','message','author') if k in data}
             self.save(job)
@@ -576,6 +585,14 @@ class Manager:
                         self.test_commit(job, before)
                         job.update(commit=before, tests='passed')
                         job['trace'].append(trace_event('instance_tests_passed'))
+                    elif job['action'] == 'https_activate':
+                        from https_activation import activate_dev_https
+                        if self.environment != 'dev': raise ValueError('DEV only')
+                        from https_manager import validate_https_plan
+                        config = self.registry_config
+                        args = job['parameters']
+                        validate_https_plan(config, self.config['project'], args['hostname'])
+                        job['https'] = activate_dev_https(config, self.config['project'], args['hostname'], args['certificate_directory'])
                     else:
                         self.install(job, before)
                         if job.get('external_worker_update'):
@@ -632,6 +649,7 @@ class Registry:
                 raise ValueError('Repository must be a direct non-symlink checkout under this instance root')
             entry = dict(entry, project=name, environment=self.environment, api_url=config['api_url'], secrets_root=config.get('secrets_root', '/srv/secrets'), permissions=list(self.permissions), auto_test_install=config.get('auto_test_install',False))
             self.managers[name] = Manager(entry, state)
+            self.managers[name].registry_config = config
         for manager in self.managers.values():
             manager.registry_refresh = self.refresh_projects
         if 'blacksheep-bridge' not in self.managers:
@@ -652,6 +670,7 @@ class Registry:
                              secrets_root=config.get('secrets_root', '/srv/secrets'), permissions=list(self.permissions),
                              auto_test_install=config.get('auto_test_install', False))
                 self.managers[name] = Manager(entry, self.state, recover=False)
+                self.managers[name].registry_config = config
                 self.managers[name].registry_refresh = self.refresh_projects
 
     def request(self, data):
