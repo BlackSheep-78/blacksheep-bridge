@@ -389,4 +389,16 @@ class GitHistoryTests(Fixture):
   with self.assertRaisesRegex(ValueError,'DEV only'):
    self.managers['live'].request({'action':'git_history'})
 
+
+class AcceptanceGateTests(Fixture):
+ def test_acceptance_rejects_live_and_unreviewed_playbooks(self):
+  with self.assertRaisesRegex(ValueError,'DEV only'):
+   self.managers['live'].request({'action':'test','suite':'acceptance'})
+  for value in ('all','../../etc/passwd','all-tests.json'):
+   with self.subTest(playbook=value),self.assertRaisesRegex(ValueError,'reviewed acceptance playbook'):
+    self.managers['dev'].request({'action':'test','suite':'acceptance','playbook':value})
+ def test_acceptance_rejects_unapproved_arguments(self):
+  with self.assertRaisesRegex(ValueError,'Unsupported acceptance'):
+   self.managers['dev'].request({'action':'test','suite':'acceptance','include_live':True})
+
 if __name__=='__main__':unittest.main()

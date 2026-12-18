@@ -9,6 +9,7 @@ $cases = [
     ['worktree_syntax', 'blacksheep-bridge', false],
     ['worktree_syntax', null, false],
     ['acceptance', 'blacksheep-storm', false],
+    ['acceptance', 'blacksheep-bridge', true],
     ['install', 'blacksheep-storm', false],
     ['', 'blacksheep-storm', false],
 ];

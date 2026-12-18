@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/tools_manifest.php';
 require_once __DIR__ . '/oauth_execution_policy.php';
 function bridge_core_dev_test_suite_allowed(string $suite, ?string $project): bool {
-    return $suite === 'internal' || ($suite === 'worktree_syntax' && $project === 'blacksheep-storm');
+    return ($suite === 'acceptance' && $project === 'blacksheep-bridge') || $suite === 'internal' || ($suite === 'worktree_syntax' && $project === 'blacksheep-storm');
 }
 
 /**
@@ -105,6 +105,16 @@ function bridge_core_mcp_call(string $root,string $name,array $args=[],?array $i
         if (isset($args['environment']) && $args['environment'] !== 'dev') return ['error'=>'Environment mismatch'];
         $suite = $args['suite'] ?? 'internal';
         if (!bridge_core_dev_test_suite_allowed($suite, is_string($args['project'] ?? null) ? $args['project'] : null)) return ['error'=>'Only approved DEV test suites are enabled through OAuth'];
+        if ($suite === 'acceptance') {
+            if (array_diff(array_keys($args), ['project','environment','suite','playbook','dry_run'])) return ['error'=>'Unsupported acceptance argument'];
+            if (($args['project'] ?? null) !== 'blacksheep-bridge') return ['error'=>'Acceptance limited to Bridge DEV'];
+            if (($args['playbook'] ?? 'acceptance') !== 'acceptance') return ['error'=>'Only the reviewed acceptance playbook is permitted'];
+            if (!is_bool($args['dry_run'] ?? false)) return ['error'=>'dry_run must be boolean'];
+            $r = bridge_core_dispatch($root, ['action'=>'test','environment'=>'dev','project'=>'blacksheep-bridge',
+                'suite'=>'acceptance','playbook'=>'acceptance','dry_run'=>($args['dry_run'] ?? false)]);
+            return ['text'=>'Bridge test result:\\n'.json_encode($r,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),
+                'isError'=>($r['ok']??false)!==true];
+        }
         if (array_diff(array_keys($args), ['project','environment','suite','commit'])) return ['error'=>'Unsupported test argument'];
         if (!isset($args['project']) || !is_string($args['project']) ||
             !preg_match('/^[a-z][a-z0-9-]{1,63}$/D', $args['project'])) return ['error'=>'Registered project required'];
