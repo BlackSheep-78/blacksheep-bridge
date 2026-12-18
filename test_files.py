@@ -7,7 +7,7 @@ class FileTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.root=Path(self.tmp.name);self.files=Files(self.root)
  def test_create_read_update(self):
-  self.files.write({'path':'hello.txt','content':'Olá','create':True});read=self.files.read('hello.txt');self.assertEqual(base64.b64decode(read['content']).decode(),'Olá')
+  self.files.write({'path':'hello.txt','content':'OlÃ¡','create':True});read=self.files.read('hello.txt');self.assertEqual(base64.b64decode(read['content']).decode(),'OlÃ¡')
   self.files.write({'path':'hello.txt','content':'Updated','expected_sha256':read['sha256']});self.assertEqual((self.root/'hello.txt').read_text(),'Updated')
  def test_stale_write_preserves_newer_content(self):
   p=self.root/'a';p.write_text('old');read=self.files.read('a');p.write_text('newer')
@@ -50,7 +50,7 @@ class FileTests(unittest.TestCase):
   first=self.files.list('',True,0,2);second=self.files.list('',True,first['next_offset'],2)
   self.assertEqual([x['path'] for x in first['entries']+second['entries']],['a','b','c'])
  def test_literal_search_and_new_directory(self):
-  self.files.mkdir('folder');self.files.write({'path':'folder/a','content':'one\nOlá literal.*\n','create':True})
+  self.files.mkdir('folder');self.files.write({'path':'folder/a','content':'one\nOlÃ¡ literal.*\n','create':True})
   result=self.files.search('','literal.*');self.assertEqual(result['matches'][0]['line'],2)
  def test_write_preserves_execute_permissions(self):
   p=self.root/'script';p.write_text('old');p.chmod(0o755);read=self.files.read('script');self.files.write({'path':'script','content':'new','expected_sha256':read['sha256']});self.assertEqual(p.stat().st_mode&0o777,0o755)
@@ -121,6 +121,6 @@ class RegistryPermissionTests(unittest.TestCase):
   registry=self.registry(m.AUTHORING_ACTIONS)
   with self.assertRaises(ValueError):registry.request({'action':'read','project':'outside','path':'file'})
  def test_permissions_are_exposed_without_peer_environment(self):
-  reply=self.registry(m.DEPLOYMENT_ACTIONS).request({'action':'projects'});self.assertEqual(reply['projects'][0]['actions'],['clone_repository','install','pull','status'])
+  reply=self.registry(m.DEPLOYMENT_ACTIONS).request({'action':'projects'});self.assertEqual(reply['projects'][0]['actions'],['clone_repository','https_activate','install','pull','status'])
 
 if __name__=='__main__':unittest.main()
