@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "name": "acceptance-git-fixtures",
+  "host": "dev",
+  "selection": {
+    "categories": [
+      "acceptance"
+    ],
+    "ids": [
+      "AT-API-0038",
+      "AT-API-0039",
+      "AT-API-0041",
+      "AT-API-0042",
+      "AT-API-0043",
+      "AT-API-0046"
+    ]
+  }
+}
