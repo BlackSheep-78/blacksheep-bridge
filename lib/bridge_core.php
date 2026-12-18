@@ -93,6 +93,23 @@ function bridge_core_mcp_call(string $root,string $name,array $args=[],?array $i
         $r = bridge_manifest_execute($root, $name, $args, 'mcp', $i, $identity);
         return ['text'=>json_encode($r,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),'isError'=>($r['ok']??false)!==true];
     }
+    // DEV-only restricted test entrypoint; no generic shell or legacy action gate.
+    // The worker owns the actual allowlisted test commands and validates the commit.
+    if ($name === 'test' && ($i['environment'] ?? null) === 'dev') {
+        if (array_key_exists('action', $args)) return ['error'=>'Action is selected by tool name'];
+        if (isset($args['environment']) && $args['environment'] !== 'dev') return ['error'=>'Environment mismatch'];
+        $suite = $args['suite'] ?? 'internal';
+        if ($suite !== 'internal') return ['error'=>'Only internal DEV tests are enabled through OAuth'];
+        if (array_diff(array_keys($args), ['project','environment','suite','commit'])) return ['error'=>'Unsupported test argument'];
+        if (!isset($args['project']) || !is_string($args['project']) ||
+            !preg_match('/^[a-z][a-z0-9-]{1,63}$/D', $args['project'])) return ['error'=>'Registered project required'];
+        if (!isset($args['commit']) || !is_string($args['commit']) ||
+            !preg_match('/^[a-f0-9]{40}$/D', $args['commit'])) return ['error'=>'Full commit SHA required'];
+        $r = bridge_core_dispatch($root, ['action'=>'test','environment'=>'dev',
+            'project'=>$args['project'],'suite'=>'internal','commit'=>$args['commit']]);
+        return ['text'=>'Bridge test result:\n'.json_encode($r,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),
+            'isError'=>($r['ok']??false)!==true];
+    }
     // Unmigrated tools retain their existing execution gate.
     if (getenv('BRIDGE_OAUTH_ALLOW_ACTIONS')!=='1') return ['error'=>'OAuth Bridge execution not enabled'];
     if (array_key_exists('action',$args)) return ['error'=>'Action is selected by tool name'];
