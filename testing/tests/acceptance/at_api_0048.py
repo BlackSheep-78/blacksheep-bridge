@@ -9,7 +9,7 @@ class Test(run_legacy.Acceptance):
         status, discovery = self.request()
         self.assertEqual(status, 200)
         self.assertIs(discovery.get('ok'), True)
-        source = Path(__file__).resolve().parents[1] / 'services' / 'deploy_manager.py'
+        source = Path(__file__).resolve().parents[3] / 'services' / 'deploy_manager.py'
         self.assertTrue(source.is_file(), 'Run isolated worker fixture from the complete repository checkout')
         spec = importlib.util.spec_from_file_location('bridge_acceptance_worker', source)
         worker = importlib.util.module_from_spec(spec)
