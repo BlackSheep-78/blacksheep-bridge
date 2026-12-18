@@ -143,10 +143,10 @@ try {
         if (!is_array($pending) || $pending['created'] + 600 < time()) fail_auth(400, 'Consent expired');
         header('Content-Type: text/html; charset=utf-8');
         $csrf = htmlspecialchars($pending['csrf'], ENT_QUOTES, 'UTF-8');
-        echo '<!doctype html><html lang="en"><meta charset="utf-8"><title>Authorize Bridge</title>'.
-            '<h1>Authorize Black Sheep Bridge</h1><p>Allow the configured ChatGPT client to access Bridge tools as your account?</p>'.
-            '<form method="post"><input type="hidden" name="action" value="approve">'.
-            '<input type="hidden" name="csrf" value="'.$csrf.'"><button type="submit">Allow access</button></form></html>';
+        echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize Black Sheep Bridge</title>'
+            .'<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#f4f6f9;color:#17212f;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}.panel{width:100%;max-width:440px;background:#fff;border:1px solid #dbe1e8;border-radius:18px;padding:clamp(24px,6vw,40px);box-shadow:0 12px 40px #17212f12}h1{font-size:clamp(24px,6vw,30px);line-height:1.2;margin:0 0 18px}p{margin:0 0 28px;color:#475569}button{display:block;width:100%;min-height:54px;border:0;border-radius:12px;background:#174ea6;color:#fff;font:600 17px system-ui,sans-serif;cursor:pointer}button:focus-visible{outline:3px solid #f59e0b;outline-offset:3px}button:hover{background:#123d83}@media(max-width:360px){body{padding:12px}.panel{padding:24px 20px}}</style></head><body><main class="panel"><h1>Authorize Black Sheep Bridge</h1><p>Allow the configured ChatGPT client to access Bridge tools as your account?</p>'
+            .'<form method="post"><input type="hidden" name="action" value="approve">'
+            .'<input type="hidden" name="csrf" value="'.$csrf.'"><button type="submit">Allow access</button></form></main></body></html>';
         exit;
     }
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') fail_auth(405, 'Method not allowed');
