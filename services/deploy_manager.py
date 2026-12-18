@@ -128,6 +128,9 @@ class Manager:
         # Tests execute only from this instance checkout; installers are not invoked.
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
         commands = self.config.get('test_commands')
+        if commands == [] and self.config.get('project') != 'blacksheep-bridge':
+            from repository_tests import approved_test_commands
+            commands = approved_test_commands(self.repo)
         if commands is None: commands = [
             ['/usr/bin/python3', '-m', 'unittest', '-q', 'test_deploy.py', 'test_files.py'],
             ['/usr/bin/php', '-l', 'public/index.php'],
@@ -207,7 +210,7 @@ class Manager:
         actions = set(self.permissions) - {'projects'}
         if self.config.get('project', 'blacksheep-bridge') != 'blacksheep-bridge': actions.difference_update({'create_repository', 'clone_repository'})
         if not self.config.get('installer'): actions.discard('install')
-        if self.config.get('test_commands') == []: actions.discard('test')
+        if self.config.get('test_commands') == [] and not (self.repo / 'bridge-tests.json').is_file(): actions.discard('test')
         return sorted(actions)
 
     def snapshot(self, paths=None):
