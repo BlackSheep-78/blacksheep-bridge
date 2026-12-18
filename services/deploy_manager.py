@@ -128,7 +128,7 @@ class Manager:
         # Tests execute only from this instance checkout; installers are not invoked.
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
         commands = self.config.get('test_commands')
-        if commands == [] and self.config.get('project') != 'blacksheep-bridge':
+        if commands == []:
             from repository_tests import approved_test_commands
             commands = approved_test_commands(self.repo)
         if commands is None: commands = [
@@ -191,13 +191,27 @@ class Manager:
 
     def install(self, job, commit):
         receipt = self.state / ('tested-' + self.config.get('project', 'blacksheep-bridge') + '-' + commit + '.json')
-        if self.config.get('test_commands') is not None and not self.config['test_commands']:
-            pass
-        elif not receipt.is_file() or json.loads(receipt.read_text()).get('passed') is not True:
-            if self.config.get('auto_test_install'):
-                self.test_commit(job, commit)
-            else:
-                raise ValueError('Run a successful local test job for this exact commit before installation')
+        commands = self.config.get('test_commands')
+        manifest = self.repo / 'bridge-tests.json'
+        manifest_configured = commands == [] and (manifest.exists() or manifest.is_symlink())
+        if manifest_configured:
+            # A configured manifest must be valid; it is not an exemption from testing.
+            from repository_tests import approved_test_commands
+            approved_test_commands(self.repo)
+        if commands is None or bool(commands) or manifest_configured:
+            valid_receipt = False
+            if receipt.is_file() and not receipt.is_symlink():
+                try:
+                    recorded = json.loads(receipt.read_text())
+                    valid_receipt = (isinstance(recorded, dict) and recorded.get('commit') == commit
+                                     and recorded.get('passed') is True)
+                except (OSError, ValueError):
+                    pass
+            if not valid_receipt:
+                if self.config.get('auto_test_install'):
+                    self.test_commit(job, commit)
+                else:
+                    raise ValueError('Run a successful local test job for this exact commit before installation')
         # A successful Bridge install must agree with the reported running revision.
         # New runtime dependencies cannot be reliably enumerated in a file allowlist.
         if self.config.get('project', 'blacksheep-bridge') == 'blacksheep-bridge' and self.worker_revision != commit:

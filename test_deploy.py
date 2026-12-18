@@ -245,6 +245,79 @@ class ApplicationInstallerTests(Fixture):
   (manager.repo/'install.sh').symlink_to(manager.repo/'install-bridge.sh')
   self.assertNotIn('install',manager.actions())
 
+class ManifestInstallerReceiptTests(Fixture):
+ def manifest_manager(self,*,passing=True,auto_test=False,manifest='valid',project='blacksheep-storm'):
+  # Commit a real repository-owned unittest in a disposable local clone.
+  author=self.author
+  (author/'tests'/'unit').mkdir(parents=True)
+  for relative in ('tests/__init__.py','tests/unit/__init__.py'):
+   (author/relative).write_text('')
+  (author/'tests/unit/test_receipt.py').write_text(
+   'import unittest\nclass ReceiptTest(unittest.TestCase):\n def test_result(self): self.assertTrue(%s)\n' % passing)
+  path=author/'bridge-tests.json'
+  if manifest=='valid':
+   path.write_text(json.dumps({'version':1,'tests':['tests/unit/test_receipt.py']}))
+  elif manifest=='malformed':
+   path.write_text('not json')
+  elif manifest=='symlink':
+   path.symlink_to('nonexistent-manifest.json')
+  commit=self.commit('manifest test fixture','echo Installed > installed\n')
+  manager=self.real_manager(auto_test=auto_test,project=project)
+  self.assertEqual(self.wait('dev','pull')['state'],'succeeded')
+  return manager,commit
+ def real_manager(self,*,auto_test=False,project='blacksheep-storm'):
+  old=self.managers['dev'];config=dict(old.config, project=project,test_commands=[],auto_test_install=auto_test)
+  manager=m.Manager(config,old.state);self.managers['dev']=manager;return manager
+ def receipt(self,manager,commit):
+  return manager.state/('tested-blacksheep-storm-'+commit+'.json')
+ def assert_no_install(self,job):
+  self.assertEqual(job['state'],'failed');self.assertNotIn('installer_exit_code',job)
+  self.assertFalse((self.repos['dev']/'installed').exists())
+ def test_manifest_install_without_receipt_rejected(self):
+  manager,commit=self.manifest_manager();job=self.wait('dev','install',commit=commit)
+  self.assert_no_install(job);self.assertIn('successful local test',job['error'])
+ def test_manifest_install_preserves_valid_receipt(self):
+  manager,commit=self.manifest_manager();tested=self.wait('dev','test',commit=commit)
+  self.assertEqual(tested['state'],'succeeded',tested);receipt=self.receipt(manager,commit);before=receipt.read_bytes()
+  job=self.wait('dev','install',commit=commit);self.assertEqual(job['state'],'succeeded',job)
+  self.assertEqual(job['installer_exit_code'],0);self.assertEqual(receipt.read_bytes(),before)
+ def test_manifest_install_rejects_wrong_commit_and_malformed_receipt(self):
+  manager,commit=self.manifest_manager();receipt=self.receipt(manager,commit)
+  for content in ('not json',json.dumps({'passed':True,'commit':'0'*40}),json.dumps({'passed':False,'commit':commit})):
+   with self.subTest(content=content):
+    receipt.write_text(content);job=self.wait('dev','install',commit=commit);self.assert_no_install(job)
+    self.assertIn('successful local test',job['error'])
+ def test_symlink_receipt_is_not_trusted(self):
+  manager,commit=self.manifest_manager();receipt=self.receipt(manager,commit)
+  target=manager.state/'linked-receipt.json';target.write_text(json.dumps({'commit':commit,'passed':True}));receipt.symlink_to(target)
+  job=self.wait('dev','install',commit=commit);self.assert_no_install(job)
+  self.assertIn('successful local test',job['error'])
+ def test_malformed_manifest_is_not_a_testless_exemption(self):
+  manager,commit=self.manifest_manager(manifest='malformed');job=self.wait('dev','install',commit=commit)
+  self.assert_no_install(job)
+ def test_explicit_bridge_manifest_test_commands_are_not_empty_noop(self):
+  manager,commit=self.manifest_manager(passing=False,project='blacksheep-bridge')
+  job=self.wait('dev','test',commit=commit);self.assertEqual(job['state'],'failed')
+  self.assertIn('Instance tests failed',job['error'])
+  self.assertFalse((manager.state/('tested-blacksheep-bridge-'+commit+'.json')).exists())
+ def test_manifest_install_auto_tests_and_records_receipt(self):
+  manager,commit=self.manifest_manager(auto_test=True);receipt=self.receipt(manager,commit)
+  self.assertFalse(receipt.exists());job=self.wait('dev','install',commit=commit)
+  self.assertEqual(job['state'],'succeeded',job);self.assertEqual(job['installer_exit_code'],0)
+  self.assertEqual(json.loads(receipt.read_text()),{'commit':commit,'passed':True,'job_id':job['job_id']})
+ def test_manifest_install_auto_test_failure_blocks_installer(self):
+  manager,commit=self.manifest_manager(auto_test=True,passing=False);job=self.wait('dev','install',commit=commit)
+  self.assert_no_install(job);self.assertIn('Instance tests failed',job['error']);self.assertFalse(self.receipt(manager,commit).exists())
+ def test_invalid_manifest_is_not_a_testless_exemption(self):
+  manager,commit=self.manifest_manager(manifest='symlink');job=self.wait('dev','install',commit=commit)
+  self.assert_no_install(job);self.assertIn('Missing regular repository test manifest',job['error'])
+ def test_no_manifest_keeps_testless_application_install_policy(self):
+  manager=self.real_manager();self.assertNotIn('test',manager.actions())
+  with self.assertRaisesRegex(ValueError,'No tests configured'):
+   manager.request({'action':'test','commit':self.initial})
+  job=self.wait('dev','install',commit=self.initial);self.assertEqual(job['state'],'succeeded',job)
+  self.assertEqual(job['installer_exit_code'],0);self.assertFalse(self.receipt(manager,self.initial).exists())
+
 class RepositoryCreationTests(unittest.TestCase):
  def setUp(self):
   spec=importlib.util.spec_from_file_location('provision',Path(__file__).parent/'services/repository_provision.py');self.p=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.p)
