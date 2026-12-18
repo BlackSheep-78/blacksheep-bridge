@@ -15,7 +15,7 @@ def render_dev_vhost(plan, certificate_directory):
     root = plan.get("document_root")
     if not isinstance(hostname, str) or not re.fullmatch(r"[a-z0-9.-]+", hostname):
         raise ValueError("Invalid hostname")
-    if not isinstance(root, str) or not Path(root).is_absolute() or any(x in root for x in ('"', '\\n', '\\r')):
+    if not isinstance(root, str) or not Path(root).is_absolute() or any(x in root for x in ('"', '\n', '\r')):
         raise ValueError("Unsafe document root")
     if not isinstance(certificate_directory, str) or not re.fullmatch(r"/etc/letsencrypt/live/[a-zA-Z0-9._-]+", certificate_directory):
         raise ValueError("Invalid certificate directory")
