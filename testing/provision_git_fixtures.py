@@ -79,7 +79,10 @@ def run_git(path, *args, check=True):
                           text=True, timeout=30)
     if check and proc.returncode:
         # Fixed commands and synthetic fixture data only; never dump environment.
-        raise RuntimeError('Fixture Git operation failed: ' + args[0])
+        # These are fixed synthetic local operations. Only initialization
+        # diagnostics are safe to expose; other errors may include URLs.
+        detail = proc.stderr.strip().splitlines()[-1][:240] if args[0] == 'init' and proc.stderr.strip() else ''
+        raise RuntimeError('Fixture Git operation failed: ' + args[0] + (': ' + detail if detail else ''))
     return proc
 
 
@@ -112,8 +115,11 @@ def seed(root, storage, name):
     """Make a unique checkout with a real independent local bare remote."""
     repo = new_dir(root / name)
     remote = new_dir(storage / (name + '.git'))
-    git(remote, 'init', '--bare', '--initial-branch=' + BRANCH)
-    git(repo, 'init', '--initial-branch=' + BRANCH)
+    # Use symbolic-ref instead of --initial-branch (unsupported on Git < 2.28).
+    git(remote, 'init', '--bare')
+    git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/' + BRANCH)
+    git(repo, 'init')
+    git(repo, 'symbolic-ref', 'HEAD', 'refs/heads/' + BRANCH)
     for file in ('canary.txt', 'staged.txt', 'unstaged.txt'):
         put(repo, file, 'fixture baseline\n')
     commit(repo, 'Fixture baseline')
