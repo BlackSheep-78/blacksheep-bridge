@@ -9,5 +9,5 @@ function bridge_oauth_execution_allowed(array $instance, string $action, ?array 
     if (!is_string($client) || $client === '' || !hash_equals($client, $identity['client_id'])) return false;
     if (!is_int($identity['expires_at'] ?? null) || $identity['expires_at'] <= time()) return false;
     if (!in_array($action, $instance['permissions'] ?? [], true)) return false;
-    return in_array($action, ['diff', 'git_status', 'commit', 'push', 'scan', 'search', 'mkdir', 'pull', 'install', 'clone_repository', 'create_repository'], true);
+    return in_array($action, ['diff', 'git_status', 'git_history', 'commit', 'push', 'scan', 'search', 'mkdir', 'pull', 'install', 'clone_repository', 'create_repository'], true);
 }

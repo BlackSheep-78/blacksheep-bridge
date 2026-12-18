@@ -5,8 +5,8 @@ require_once __DIR__ . '/lib/oauth_execution_policy.php';
 function checkPolicy(bool $ok, string $message): void { if (!$ok) throw new RuntimeException($message); }
 putenv('BRIDGE_OAUTH_CLIENT_ID=validated-client');
 $identity = ['client_id'=>'validated-client', 'subject'=>'owner', 'expires_at'=>time()+3600];
-$instance = ['environment'=>'dev', 'permissions'=>['test','status','diff','git_status','commit','push','install','write','scan','search','mkdir','pull','clone_repository','create_repository']];
-foreach (['diff','git_status','commit','push','scan','search','mkdir','pull','install','clone_repository','create_repository'] as $action)
+$instance = ['environment'=>'dev', 'permissions'=>['test','status','diff','git_status','git_history','commit','push','install','write','scan','search','mkdir','pull','clone_repository','create_repository']];
+foreach (['diff','git_status','git_history','commit','push','scan','search','mkdir','pull','install','clone_repository','create_repository'] as $action)
     checkPolicy(bridge_oauth_execution_allowed($instance,$action,$identity),"Expected DEV approval: $action");
 foreach (['test','status','write','unknown'] as $action)
     checkPolicy(!bridge_oauth_execution_allowed($instance,$action,$identity),"Unexpected approval: $action");

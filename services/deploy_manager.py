@@ -18,7 +18,7 @@ import contextlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_access import Files, parts, MAX_REQUEST_BYTES
 
-AUTHORING_ACTIONS = ('https_activate','clone_repository','create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','diff','commit','push')
+AUTHORING_ACTIONS = ('https_activate','clone_repository','create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','git_history','diff','commit','push')
 DEPLOYMENT_ACTIONS = ('https_activate','clone_repository','projects','status','pull','install')
 FILE_ACTIONS = ('list','scan','read','search','write','mkdir')
 
@@ -451,7 +451,7 @@ class Manager:
             raise ValueError('suite must be internal, acceptance, or worktree_syntax')
         if op == 'test' and data.get('suite') == 'worktree_syntax' and (self.environment != 'dev' or self.config.get('project') != 'blacksheep-storm'):
             raise ValueError('Worktree syntax preflight is Storm DEV only')
-        if op in ('git_status','diff'):
+        if op in ('git_status','git_history','diff'):
             with self.guard:
                 if self.active: raise ValueError('Another job is running')
                 with (self.state/'deploy.lock').open('a') as lock:
@@ -460,6 +460,31 @@ class Manager:
                         self.validate_at(self.repo,clean=False)
                         status=self.git('status','--porcelain=v1','--untracked-files=normal')
                         return {'ok':True,'head':self.git('rev-parse','HEAD'),'status':status[:100000],'truncated':len(status)>100000}
+                    if op=='git_history':
+                        if self.environment != 'dev':
+                            raise ValueError('git_history is DEV only')
+                        self.validate_at(self.repo,clean=False)
+                        if set(data) - {'action','environment','project','path','limit'}:
+                            raise ValueError('Unsupported git_history argument')
+                        limit=data.get('limit', 20)
+                        if type(limit) is not int or not 1 <= limit <= 100:
+                            raise ValueError('limit must be 1..100')
+                        path=data.get('path')
+                        if path is not None:
+                            if not isinstance(path, str):
+                                raise ValueError('path must be a repository-relative file')
+                            parts(path)
+                            if path.startswith('-'):
+                                raise ValueError('Invalid path')
+                        args=['log','--no-ext-diff','--format=%H%x09%ct%x09%s','--max-count='+str(limit)]
+                        if path is not None:
+                            args.extend(['--',path])
+                        history=[]
+                        for line in self.git(*args).splitlines():
+                            fields=line.split(chr(9),2)
+                            if len(fields)==3 and re.fullmatch(r'[0-9a-f]{40}',fields[0]):
+                                history.append({'commit':fields[0], 'timestamp':int(fields[1]), 'subject':fields[2][:500]})
+                        return {'ok':True,'history':history,'path':path,'limit':limit}
                     return dict(ok=True, **self.snapshot(data.get('paths')))
         if op == 'status':
             job = data.get('job_id')

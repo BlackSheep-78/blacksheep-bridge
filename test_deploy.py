@@ -369,4 +369,24 @@ class CloneDispatchTests(Fixture):
   with self.assertRaisesRegex(ValueError,'only environment'):
    self.managers['dev'].request({'action':'clone_repository','environment':'live','owner':'BlackSheep-78','name':'blacksheep-core'})
 
+
+class GitHistoryTests(Fixture):
+ def test_history_lists_commits_and_filters_path(self):
+  manager=self.managers['dev']
+  result=manager.request({'action':'git_history','limit':5})
+  self.assertTrue(result['ok'])
+  self.assertEqual(result['history'][0]['commit'],self.initial)
+  self.assertEqual(len(result['history']),1)
+  selected=manager.request({'action':'git_history','path':'install-bridge.sh','limit':5})
+  self.assertEqual(selected['history'][0]['commit'],self.initial)
+  missing=manager.request({'action':'git_history','path':'missing.txt'})
+  self.assertEqual(missing['history'],[])
+ def test_history_rejects_unsafe_arguments_and_live(self):
+  manager=self.managers['dev']
+  for args in ({'limit':0},{'limit':101},{'limit':True},{'path':'../etc/passwd'},{'path':'--all'},{'unexpected':'value'}):
+   with self.subTest(args=args),self.assertRaises(ValueError):
+    manager.request({'action':'git_history',**args})
+  with self.assertRaisesRegex(ValueError,'DEV only'):
+   self.managers['live'].request({'action':'git_history'})
+
 if __name__=='__main__':unittest.main()

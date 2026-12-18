@@ -18,5 +18,6 @@ foreach ($cases as [$suite, $project, $expected]) {
         exit(1);
     }
 }
+if (!in_array('git_history', bridge_core_actions(), true)) { fwrite(STDERR, "FAIL: git_history missing from MCP action registry\n"); exit(1); }
 if (!in_array('git_status', bridge_core_actions(), true)) { fwrite(STDERR, "FAIL: git_status missing from MCP action registry\n"); exit(1); }
 echo count($cases) . " suite policy cases passed\n";
