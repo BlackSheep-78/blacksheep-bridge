@@ -72,7 +72,12 @@ switch ($request['method']) {
             ];
             if ($name === 'read') error_log('[bridge-dev-mcp] ' . json_encode($meta));
         }
-        $result = ['content'=>[['type'=>'text','text'=>$reply['text']]]];
+        // Keep read results as ordinary text. JSON-looking tool text is
+        // interpreted as structured output by some MCP adapters and can
+        // collapse to an empty object when no output schema is declared.
+        $toolText = (string)($reply['text'] ?? '');
+        if ($name === 'read') $toolText = "Bridge read result:\n" . $toolText;
+        $result = ['content'=>[['type'=>'text','text'=>$toolText]]];
         if (!empty($reply['isError'])) $result['isError']=true;
         break;
     default:
