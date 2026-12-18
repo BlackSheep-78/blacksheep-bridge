@@ -51,7 +51,7 @@ function bridge_core_parameters(string $bridgeEnvironment): array { return array
                     'status' => array('action' => 'status', 'project' => 'Same project used to submit the job', 'job_id' => 'Required: 32-character job ID from pull/install')); }
 
 function bridge_core_actions(): array {
-    return ['projects','list','scan','read','search','write','mkdir','diff','commit','push','pull','clone_repository','create_repository','test','install','status'];
+    return ['projects','list','scan','read','search','write','mkdir','git_status','diff','commit','push','pull','clone_repository','create_repository','test','install','status'];
 }
 function bridge_core_allowed(array $instance, string $action): bool {
     return in_array($action, bridge_core_actions(), true) && in_array($action, $instance['permissions'] ?? [], true);
