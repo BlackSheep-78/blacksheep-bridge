@@ -84,7 +84,11 @@ def main():
             outcome='PLANNED';duration=0;details=''
         else:
             spec=importlib.util.spec_from_file_location('case_'+t['id'].replace('-','_'),file)
-            mod=importlib.util.module_from_spec(spec);sys.modules[spec.name]=mod;spec.loader.exec_module(mod)
+            sys.path.insert(0,str(file.parent))
+            try:
+                mod=importlib.util.module_from_spec(spec);sys.modules[spec.name]=mod;spec.loader.exec_module(mod)
+            finally:
+                sys.path.pop(0)
             if t['category']=='acceptance':mod.Test.url=target_url
             stream=io.StringIO();start=time.monotonic()
             result=unittest.TextTestRunner(stream=stream,verbosity=1,resultclass=RecordedResult).run(
