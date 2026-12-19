@@ -32,7 +32,9 @@
               "projects",
               "list",
               "read",
-              "write"
+              "write",
+              "rename",
+              "delete"
             ]
           },
           "description": {
@@ -63,7 +65,9 @@
                   "projects",
                   "list",
                   "read",
-                  "write"
+                  "write",
+                  "rename",
+                  "delete"
                 ]
               },
               "transports": {
@@ -201,6 +205,52 @@
                 "annotations"
               ]
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "name": {
+                  "const": "rename"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "x-bridge": {
+                  "properties": {
+                    "handler": {
+                      "const": "rename"
+                    }
+                  }
+                },
+                "inputSchema": {
+                  "$ref": "#/$defs/renameInputSchema"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "name": {
+                  "const": "delete"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "x-bridge": {
+                  "properties": {
+                    "handler": {
+                      "const": "delete"
+                    }
+                  }
+                },
+                "inputSchema": {
+                  "$ref": "#/$defs/deleteInputSchema"
+                }
+              }
+            }
           }
         ]
       },
@@ -265,9 +315,39 @@
           },
           "minContains": 0,
           "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "const": "rename"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "const": "delete"
+              }
+            }
+          },
+          "minContains": 0,
+          "maxContains": 1
         }
       ],
-      "maxItems": 4
+      "maxItems": 6
     }
   },
   "$defs": {
@@ -685,6 +765,214 @@
               "content"
             ]
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "renameInputSchema": {
+      "type": "object",
+      "required": [
+        "type",
+        "properties",
+        "required",
+        "additionalProperties"
+      ],
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project",
+            "path",
+            "environment",
+            "expected_sha256",
+            "destination"
+          ],
+          "properties": {
+            "project": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "path": {
+              "type": "object",
+              "required": [
+                "type",
+                "minLength"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "minLength": {
+                  "const": 1
+                }
+              }
+            },
+            "environment": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                }
+              }
+            },
+            "expected_sha256": {
+              "type": "object",
+              "required": [
+                "type",
+                "pattern"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "pattern": {
+                  "const": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "destination": {
+              "type": "object",
+              "required": [
+                "type",
+                "minLength"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "minLength": {
+                  "const": 1
+                }
+              }
+            }
+          }
+        },
+        "required": {
+          "const": [
+            "path",
+            "destination",
+            "expected_sha256"
+          ]
+        },
+        "additionalProperties": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "deleteInputSchema": {
+      "type": "object",
+      "required": [
+        "type",
+        "properties",
+        "required",
+        "additionalProperties"
+      ],
+      "properties": {
+        "type": {
+          "const": "object"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "project",
+            "path",
+            "environment",
+            "expected_sha256"
+          ],
+          "properties": {
+            "project": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            },
+            "path": {
+              "type": "object",
+              "required": [
+                "type",
+                "minLength"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "minLength": {
+                  "const": 1
+                }
+              }
+            },
+            "environment": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                }
+              }
+            },
+            "expected_sha256": {
+              "type": "object",
+              "required": [
+                "type",
+                "pattern"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "string"
+                },
+                "pattern": {
+                  "const": "^[0-9a-f]{64}$"
+                }
+              }
+            }
+          }
+        },
+        "required": {
+          "const": [
+            "path",
+            "expected_sha256"
+          ]
+        },
+        "additionalProperties": {
+          "const": false
         }
       },
       "additionalProperties": false

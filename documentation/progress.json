@@ -1,0 +1,436 @@
+{
+  "project": "Storm HTTPS",
+  "current": {
+    "task_number": 2,
+    "id": "project-discovery",
+    "title": "Authenticated project discovery",
+    "status": "in_progress",
+    "task_label": "A2",
+    "task_day": "2026-12-19"
+  },
+  "goal": {
+    "task_number": 8,
+    "id": "storm-https",
+    "title": "Storm running with HTTPS",
+    "status": "todo",
+    "started_at": null,
+    "finished_at": null,
+    "task_label": "A8",
+    "task_day": "2026-12-19"
+  },
+  "steps": [
+    {
+      "task_number": 1,
+      "id": "oauth-protected-access",
+      "title": "OAuth protected access verified",
+      "status": "done",
+      "depends_on": [],
+      "started_at": null,
+      "finished_at": null,
+      "task_label": "A1",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 2,
+      "id": "project-discovery",
+      "title": "Authenticated project discovery",
+      "status": "in_progress",
+      "depends_on": [
+        1
+      ],
+      "children": [
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "started_at": "2026-12-19T07:47:00+01:00",
+      "finished_at": null,
+      "task_label": "A2",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 3,
+      "id": "granular-authorization",
+      "title": "Granular project/action authorization",
+      "status": "todo",
+      "depends_on": [
+        2
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "task_label": "A3",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 4,
+      "id": "dynamic-tool-registry",
+      "title": "Dynamic MCP tool registry and runtime permissions",
+      "status": "todo",
+      "depends_on": [
+        3
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "task_label": "A4",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 5,
+      "id": "repo-operations",
+      "title": "Verify repository operations end to end",
+      "status": "todo",
+      "depends_on": [
+        4
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "task_label": "A5",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 6,
+      "id": "server-https-operations",
+      "title": "Verify server and HTTPS operations end to end",
+      "status": "todo",
+      "depends_on": [
+        5
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "task_label": "A6",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 7,
+      "id": "bridge-v1",
+      "title": "Finish Bridge v1",
+      "status": "todo",
+      "depends_on": [
+        6
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "task_label": "A7",
+      "task_day": "2026-12-19"
+    }
+  ],
+  "subtasks": [
+    {
+      "task_number": 9,
+      "parent_task": 2,
+      "id": "commit-author-identity",
+      "title": "Configure server Git identity and remove mandatory Bridge author parameters",
+      "status": "in_progress",
+      "started_at": "2026-12-19T07:49:00+01:00",
+      "finished_at": null,
+      "task_label": "A9",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 10,
+      "parent_task": 2,
+      "id": "bridge-v1-boundary",
+      "title": "Define Bridge v1 responsibility boundary",
+      "status": "done",
+      "started_at": "2026-12-19T08:20:00+01:00",
+      "finished_at": "2026-12-19T08:23:00+01:00",
+      "artifact": "documentation/BRIDGE_V1_RESPONSIBILITY_BOUNDARY.md",
+      "task_label": "A10",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 11,
+      "parent_task": 2,
+      "id": "boundary-access-tests",
+      "title": "Test allowed vs denied discovery and Git access",
+      "status": "todo",
+      "children": [
+        14
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "task_label": "A11",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 12,
+      "parent_task": 2,
+      "id": "boundary-audit",
+      "title": "Audit Bridge for tool-specific rules that belong to server tools",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null,
+      "task_label": "A12",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 13,
+      "parent_task": 2,
+      "id": "freeze-v1-boundary",
+      "title": "Freeze Bridge v1 boundary and architecture",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null,
+      "task_label": "A13",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 14,
+      "parent_task": 11,
+      "id": "repo-file-organization",
+      "title": "Organize Bridge repository files and define file naming conventions",
+      "status": "blocked",
+      "children": [
+        15,
+        16
+      ],
+      "started_at": "2026-12-19T08:25:00+01:00",
+      "finished_at": null,
+      "note": "Manifest migration requires file rename/delete support so obsolete tests.json and hosts.json can be removed after references are updated.",
+      "task_label": "A14",
+      "task_day": "2026-12-19"
+    },
+    {
+      "task_number": 15,
+      "task_label": "A15",
+      "task_day": "2026-12-19",
+      "parent_task": 14,
+      "id": "bridge-file-rename",
+      "title": "Add Bridge file rename operation",
+      "status": "in_progress",
+      "started_at": null,
+      "finished_at": null,
+      "checklist": [
+        {
+          "step": "Implement operation in services/file_access.py",
+          "status": "done"
+        },
+        {
+          "step": "Wire operation into Bridge request dispatcher",
+          "status": "done"
+        },
+        {
+          "step": "Add operation to validated tools manifest",
+          "status": "todo"
+        },
+        {
+          "step": "Write regression tests for success, invalid paths, version conflicts and safety",
+          "status": "todo"
+        },
+        {
+          "step": "Run unit tests and authorization/security checks",
+          "status": "todo"
+        },
+        {
+          "step": "Review and correct implementation based on test results",
+          "status": "todo"
+        },
+        {
+          "step": "Commit verified changes to development repository",
+          "status": "todo"
+        },
+        {
+          "step": "Deploy and verify operation on development Bridge",
+          "status": "todo"
+        }
+      ],
+      "note": "Implementation written in DEV; remaining work tracked as child tasks. Not committed or deployed.",
+      "children": [
+        17,
+        18,
+        19,
+        20,
+        21,
+        22
+      ]
+    },
+    {
+      "task_number": 16,
+      "task_label": "A16",
+      "task_day": "2026-12-19",
+      "parent_task": 14,
+      "id": "bridge-file-delete",
+      "title": "Add Bridge file delete operation",
+      "status": "in_progress",
+      "started_at": null,
+      "finished_at": null,
+      "checklist": [
+        {
+          "step": "Implement operation in services/file_access.py",
+          "status": "done"
+        },
+        {
+          "step": "Wire operation into Bridge request dispatcher",
+          "status": "done"
+        },
+        {
+          "step": "Add operation to validated tools manifest",
+          "status": "todo"
+        },
+        {
+          "step": "Write regression tests for success, invalid paths, version conflicts and safety",
+          "status": "todo"
+        },
+        {
+          "step": "Run unit tests and authorization/security checks",
+          "status": "todo"
+        },
+        {
+          "step": "Review and correct implementation based on test results",
+          "status": "todo"
+        },
+        {
+          "step": "Commit verified changes to development repository",
+          "status": "todo"
+        },
+        {
+          "step": "Deploy and verify operation on development Bridge",
+          "status": "todo"
+        }
+      ],
+      "note": "Implementation written in DEV; remaining work tracked as child tasks. Not committed or deployed.",
+      "children": [
+        23,
+        24,
+        25,
+        26,
+        27,
+        28
+      ]
+    },
+    {
+      "task_number": 17,
+      "task_label": "A17",
+      "task_day": "2026-12-19",
+      "parent_task": 15,
+      "id": "bridge-file-rename-step-17",
+      "title": "Add operation to validated tools manifest",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 18,
+      "task_label": "A18",
+      "task_day": "2026-12-19",
+      "parent_task": 15,
+      "id": "bridge-file-rename-step-18",
+      "title": "Write regression tests for success, invalid paths, version conflicts and safety",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 19,
+      "task_label": "A19",
+      "task_day": "2026-12-19",
+      "parent_task": 15,
+      "id": "bridge-file-rename-step-19",
+      "title": "Run unit tests and authorization/security checks",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 20,
+      "task_label": "A20",
+      "task_day": "2026-12-19",
+      "parent_task": 15,
+      "id": "bridge-file-rename-step-20",
+      "title": "Review and correct implementation based on test results",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 21,
+      "task_label": "A21",
+      "task_day": "2026-12-19",
+      "parent_task": 15,
+      "id": "bridge-file-rename-step-21",
+      "title": "Commit verified changes to development repository",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 22,
+      "task_label": "A22",
+      "task_day": "2026-12-19",
+      "parent_task": 15,
+      "id": "bridge-file-rename-step-22",
+      "title": "Deploy and verify operation on development Bridge",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 23,
+      "task_label": "A23",
+      "task_day": "2026-12-19",
+      "parent_task": 16,
+      "id": "bridge-file-delete-step-23",
+      "title": "Add operation to validated tools manifest",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 24,
+      "task_label": "A24",
+      "task_day": "2026-12-19",
+      "parent_task": 16,
+      "id": "bridge-file-delete-step-24",
+      "title": "Write regression tests for success, invalid paths, version conflicts and safety",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 25,
+      "task_label": "A25",
+      "task_day": "2026-12-19",
+      "parent_task": 16,
+      "id": "bridge-file-delete-step-25",
+      "title": "Run unit tests and authorization/security checks",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 26,
+      "task_label": "A26",
+      "task_day": "2026-12-19",
+      "parent_task": 16,
+      "id": "bridge-file-delete-step-26",
+      "title": "Review and correct implementation based on test results",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 27,
+      "task_label": "A27",
+      "task_day": "2026-12-19",
+      "parent_task": 16,
+      "id": "bridge-file-delete-step-27",
+      "title": "Commit verified changes to development repository",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 28,
+      "task_label": "A28",
+      "task_day": "2026-12-19",
+      "parent_task": 16,
+      "id": "bridge-file-delete-step-28",
+      "title": "Deploy and verify operation on development Bridge",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    }
+  ]
+}

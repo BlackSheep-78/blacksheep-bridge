@@ -115,6 +115,54 @@ class Files:
                 except FileNotFoundError: pass
         return {'path': path, 'sha256': hashlib.sha256(content).hexdigest(), 'size': len(content), 'created': creating}
 
+    def rename(self, data):
+        source = data.get('path')
+        destination = data.get('destination')
+        parts(source); parts(destination)
+        if source == destination:
+            raise ValueError('Source and destination must differ')
+        expected = data.get('expected_sha256')
+        if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
+            raise ValueError('Rename requires expected_sha256 from read')
+        with self.parent(source) as (src_fd, src_name), self.parent(destination) as (dst_fd, dst_name):
+            current = self.raw(source)
+            if hashlib.sha256(current).hexdigest() != expected:
+                raise ValueError('Version conflict: read the source again')
+            try:
+                os.stat(dst_name, dir_fd=dst_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise ValueError('Destination already exists')
+            # Atomic no-overwrite rename on the same filesystem via hardlink and unlink.
+            # Both paths are bounded by directory descriptors and source is a single-link regular file.
+            before = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+            os.link(src_name, dst_name, src_dir_fd=src_fd, dst_dir_fd=dst_fd, follow_symlinks=False)
+            try:
+                latest = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+                if (latest.st_ino, latest.st_mtime_ns, latest.st_size) != (before.st_ino, before.st_mtime_ns, before.st_size):
+                    raise ValueError('Source changed during rename')
+                os.unlink(src_name, dir_fd=src_fd)
+            except Exception:
+                os.unlink(dst_name, dir_fd=dst_fd)
+                raise
+            os.fsync(src_fd); os.fsync(dst_fd)
+        return {'path': source, 'destination': destination, 'renamed': True}
+
+    def delete(self, data):
+        path = data.get('path')
+        parts(path)
+        expected = data.get('expected_sha256')
+        if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
+            raise ValueError('Delete requires expected_sha256 from read')
+        with self.parent(path) as (fd, name):
+            current = self.raw(path)
+            if hashlib.sha256(current).hexdigest() != expected:
+                raise ValueError('Version conflict: read the file again')
+            os.unlink(name, dir_fd=fd)
+            os.fsync(fd)
+        return {'path': path, 'deleted': True}
+
     def mkdir(self, path):
         with self.parent(path) as (parent, name): os.mkdir(name, 0o755, dir_fd=parent)
         return {'path': path, 'created': True}

@@ -179,6 +179,97 @@
         ],
         "authorization": "owner"
       }
+    },
+    {
+      "name": "rename",
+      "description": "Rename a regular file without overwriting destination; requires matching SHA-256.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "environment": {
+            "type": "string"
+          },
+          "expected_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "destination": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "path",
+          "destination",
+          "expected_sha256"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "x-bridge": {
+        "enabled": true,
+        "handler": "rename",
+        "transports": [
+          "mcp",
+          "rest"
+        ],
+        "authorization": "owner"
+      }
+    },
+    {
+      "name": "delete",
+      "description": "Delete a regular file only with matching SHA-256.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "environment": {
+            "type": "string"
+          },
+          "expected_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "path",
+          "expected_sha256"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "x-bridge": {
+        "enabled": true,
+        "handler": "delete",
+        "transports": [
+          "mcp",
+          "rest"
+        ],
+        "authorization": "owner"
+      }
     }
   ]
 }

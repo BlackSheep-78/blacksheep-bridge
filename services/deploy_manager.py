@@ -18,9 +18,9 @@ import contextlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_access import Files, parts, MAX_REQUEST_BYTES
 
-AUTHORING_ACTIONS = ('https_activate','clone_repository','create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','git_status','git_history','diff','commit','push')
+AUTHORING_ACTIONS = ('https_activate','clone_repository','create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','rename','delete','git_status','git_history','diff','commit','push')
 DEPLOYMENT_ACTIONS = ('https_activate','clone_repository','projects','status','pull','install')
-FILE_ACTIONS = ('list','scan','read','search','write','mkdir')
+FILE_ACTIONS = ('list','scan','read','search','write','mkdir','rename','delete')
 
 def trace_event(step, ok=True, file='services/deploy_manager.py'):
     return {'file': file, 'step': step, 'ok': ok}
@@ -677,6 +677,8 @@ class Registry:
                     elif action=='read': result=files.read(path)
                     elif action=='write': result=files.write(data)
                     elif action=='mkdir': result=files.mkdir(path)
+                     elif action=='rename': result=files.rename(data)
+                     elif action=='delete': result=files.delete(data)
                     else: result=files.search(path,data.get('query'),data.get('offset',0))
                     return dict(ok=True,environment=self.environment,**result)
         if action == 'projects':
