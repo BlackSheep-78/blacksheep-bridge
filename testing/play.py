@@ -27,7 +27,7 @@ def main():
     p.add_argument('--dry-run',action='store_true')
     p.add_argument('--list',action='store_true')
     args=p.parse_args()
-    catalog=json.loads((ROOT/'tests.json').read_text())['tests']
+    catalog=json.loads((ROOT/'test-manifest.json').read_text())['tests']
     ids=[t['id'] for t in catalog]
     if len(ids)!=len(set(ids)):p.error('Duplicate test IDs')
     if args.list:
@@ -46,7 +46,7 @@ def main():
         (not recipe.get('ids') or t['id'] in recipe['ids']) and
         (not args.test or t['id']==args.test)]
     if not selected:p.error('No tests selected')
-    hosts=json.loads((ROOT/'hosts.json').read_text())['hosts']
+    hosts=json.loads((ROOT/'hosts-manifest.json').read_text())['hosts']
     if host=='live' and not args.include_live:
         p.error('LIVE execution requires --include-live')
     if args.url and host=='live' and not args.include_live:

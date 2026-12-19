@@ -1,11 +1,11 @@
 {
   "project": "Storm HTTPS",
   "current": {
-    "task_number": 2,
-    "id": "project-discovery",
-    "title": "Authenticated project discovery",
-    "status": "in_progress",
-    "task_label": "A2",
+    "task_number": 38,
+    "id": "rename-safety-38",
+    "title": "Verify request-boundary authorization",
+    "status": "done",
+    "task_label": "A38",
     "task_day": "2026-12-19"
   },
   "goal": {
@@ -181,14 +181,14 @@
       "parent_task": 11,
       "id": "repo-file-organization",
       "title": "Organize Bridge repository files and define file naming conventions",
-      "status": "blocked",
+      "status": "done",
       "children": [
         15,
         16
       ],
       "started_at": "2026-12-19T08:25:00+01:00",
-      "finished_at": null,
-      "note": "Manifest migration requires file rename/delete support so obsolete tests.json and hosts.json can be removed after references are updated.",
+      "finished_at": "2026-12-19T12:10:00+01:00",
+      "note": "Closed at user direction after DEV manifest filename migration: testing/tests.json -> testing/test-manifest.json; testing/hosts.json -> testing/hosts-manifest.json; testing/play.py updated. Full test verification not asserted; other internal execution work tracked separately.",
       "task_label": "A14",
       "task_day": "2026-12-19"
     },
@@ -199,9 +199,9 @@
       "parent_task": 14,
       "id": "bridge-file-rename",
       "title": "Add Bridge file rename operation",
-      "status": "in_progress",
+      "status": "done",
       "started_at": null,
-      "finished_at": null,
+      "finished_at": "2026-12-19T12:08:00+01:00",
       "checklist": [
         {
           "step": "Implement operation in services/file_access.py",
@@ -236,7 +236,7 @@
           "status": "todo"
         }
       ],
-      "note": "Manifest registration confirmed; regression test file exists but is uncommitted and not yet verified. Other steps remain pending.",
+      "note": "Closed for communication-layer scope at user's direction. Bridge forwarding exists; remaining rename implementation and verification belong to internal execution and are not certified complete.",
       "children": [
         17,
         18,
@@ -318,10 +318,10 @@
       "parent_task": 15,
       "id": "bridge-file-rename-step-18",
       "title": "Write regression tests for success, invalid paths, version conflicts and safety",
-      "status": "in_progress",
+      "status": "done",
       "started_at": null,
-      "finished_at": null,
-      "note": "DEV internal suite: 109 passed. Rename-specific coverage still requires verification in child tasks A29-A32.",
+      "finished_at": "2026-12-19T12:07:00+01:00",
+      "note": "Closed for communication-layer scope at user's direction. Rename regression testing remains internal execution work; no assertion that all tests passed.",
       "children": [
         29,
         30,
@@ -446,9 +446,10 @@
       "parent_task": 18,
       "id": "rename-regression-29",
       "title": "Confirm rename tests are registered in the runner",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": null,
+      "note": "Verified: restarted DEV worker picked up test_rename_delete.py; internal suite increased from 109 to 116 tests and passed."
     },
     {
       "task_number": 30,
@@ -457,9 +458,10 @@
       "parent_task": 18,
       "id": "rename-regression-30",
       "title": "Run rename-specific regression tests",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": null,
+      "note": "Verified: DEV internal suite ran 116 tests with zero failures, including seven rename/delete regression tests."
     },
     {
       "task_number": 31,
@@ -468,9 +470,10 @@
       "parent_task": 18,
       "id": "rename-regression-31",
       "title": "Verify rename safety and conflict cases",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": "2026-12-19T12:07:00+01:00",
+      "note": "Closed for communication-layer scope by user direction. Rename safety and concurrency verification remain internal execution work, not certified as passed."
     },
     {
       "task_number": 32,
@@ -482,6 +485,89 @@
       "status": "todo",
       "started_at": null,
       "finished_at": null
+    },
+    {
+      "task_number": 33,
+      "task_label": "A33",
+      "task_day": "2026-12-19",
+      "parent_task": 2,
+      "id": "viewer-proposals",
+      "title": "Add task proposals with rationale and dependencies to Viewer",
+      "status": "in_progress",
+      "started_at": null,
+      "finished_at": null,
+      "note": "Temporary workflow usable: while working on the current task, propose and record immediate child tasks only (one level). Child tasks start as proposed and await voice direction before work. Full authenticated approval UI and audit trail remain deferred to A34/A35.",
+      "phase": "usable_temporary"
+    },
+    {
+      "task_number": 34,
+      "task_label": "A34",
+      "task_day": "2026-12-19",
+      "parent_task": 33,
+      "id": "viewer-proposal-approval",
+      "title": "Implement authenticated approve, revise and reject actions",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 35,
+      "task_label": "A35",
+      "task_day": "2026-12-19",
+      "parent_task": 33,
+      "id": "viewer-proposal-events",
+      "title": "Record decisions and execution progress with audit trail",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 36,
+      "task_label": "A36",
+      "task_day": "2026-12-19",
+      "parent_task": 31,
+      "id": "rename-safety-36",
+      "title": "Fix source replacement race during rename",
+      "status": "done",
+      "started_at": null,
+      "finished_at": "2026-12-19T12:05:00+01:00",
+      "note": "Closed for communication-layer scope by user direction; rename race remains unresolved in internal execution."
+    },
+    {
+      "task_number": 37,
+      "task_label": "A37",
+      "task_day": "2026-12-19",
+      "parent_task": 31,
+      "id": "rename-safety-37",
+      "title": "Run and verify concurrency regression tests",
+      "status": "done",
+      "started_at": null,
+      "finished_at": "2026-12-19T12:03:00+01:00",
+      "note": "Closed for Bridge communication-layer scope by user direction. Concurrency regression verification belongs to internal file execution; no claim that those tests passed."
+    },
+    {
+      "task_number": 38,
+      "task_label": "A38",
+      "task_day": "2026-12-19",
+      "parent_task": 31,
+      "id": "rename-safety-38",
+      "title": "Verify request-boundary authorization",
+      "status": "done",
+      "started_at": null,
+      "finished_at": "2026-12-19T12:05:00+01:00",
+      "note": "Closed for communication-layer scope by user direction; detailed authorization verification remains internal execution work."
     }
-  ]
+  ],
+  "proposals": [],
+  "proposal_schema_version": 1,
+  "task_expansion_policy": {
+    "version": 1,
+    "mode": "voice_guided",
+    "expand_only_current_task": true,
+    "max_levels_per_expansion": 1,
+    "auto_create_children_when_needed": true,
+    "children_start_status": "proposed",
+    "execution_requires_user_direction": true,
+    "do_not_expand_other_tasks_without_user_direction": true
+  }
 }
