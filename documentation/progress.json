@@ -213,11 +213,11 @@
         },
         {
           "step": "Add operation to validated tools manifest",
-          "status": "todo"
+          "status": "done"
         },
         {
           "step": "Write regression tests for success, invalid paths, version conflicts and safety",
-          "status": "todo"
+          "status": "in_progress"
         },
         {
           "step": "Run unit tests and authorization/security checks",
@@ -236,7 +236,7 @@
           "status": "todo"
         }
       ],
-      "note": "Implementation written in DEV; remaining work tracked as child tasks. Not committed or deployed.",
+      "note": "Manifest registration confirmed; regression test file exists but is uncommitted and not yet verified. Other steps remain pending.",
       "children": [
         17,
         18,
@@ -307,9 +307,9 @@
       "parent_task": 15,
       "id": "bridge-file-rename-step-17",
       "title": "Add operation to validated tools manifest",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": "2026-12-19T10:40:00+01:00"
     },
     {
       "task_number": 18,
@@ -318,9 +318,16 @@
       "parent_task": 15,
       "id": "bridge-file-rename-step-18",
       "title": "Write regression tests for success, invalid paths, version conflicts and safety",
-      "status": "todo",
+      "status": "in_progress",
       "started_at": null,
-      "finished_at": null
+      "finished_at": null,
+      "note": "DEV internal suite: 109 passed. Rename-specific coverage still requires verification in child tasks A29-A32.",
+      "children": [
+        29,
+        30,
+        31,
+        32
+      ]
     },
     {
       "task_number": 19,
@@ -428,6 +435,50 @@
       "parent_task": 16,
       "id": "bridge-file-delete-step-28",
       "title": "Deploy and verify operation on development Bridge",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 29,
+      "task_label": "A29",
+      "task_day": "2026-12-19",
+      "parent_task": 18,
+      "id": "rename-regression-29",
+      "title": "Confirm rename tests are registered in the runner",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 30,
+      "task_label": "A30",
+      "task_day": "2026-12-19",
+      "parent_task": 18,
+      "id": "rename-regression-30",
+      "title": "Run rename-specific regression tests",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 31,
+      "task_label": "A31",
+      "task_day": "2026-12-19",
+      "parent_task": 18,
+      "id": "rename-regression-31",
+      "title": "Verify rename safety and conflict cases",
+      "status": "todo",
+      "started_at": null,
+      "finished_at": null
+    },
+    {
+      "task_number": 32,
+      "task_label": "A32",
+      "task_day": "2026-12-19",
+      "parent_task": 18,
+      "id": "rename-regression-32",
+      "title": "Review failures and correct regression tests",
       "status": "todo",
       "started_at": null,
       "finished_at": null
