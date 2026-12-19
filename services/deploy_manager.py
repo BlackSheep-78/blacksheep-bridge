@@ -142,7 +142,7 @@ class Manager:
             from repository_tests import approved_test_commands
             commands = approved_test_commands(self.repo)
         if commands is None: commands = [
-            ['/usr/bin/python3', '-m', 'unittest', '-q', 'test_deploy.py', 'test_files.py'],
+            ['/usr/bin/python3', '-m', 'unittest', '-q', 'test_deploy.py', 'test_files.py', 'test_rename_delete.py'],
             ['/usr/bin/php', '-l', 'public/index.php'],
             ['/usr/bin/php', '-l', 'templates/response.php'],
             *([
@@ -329,9 +329,15 @@ class Manager:
         for path in paths:
             parts(path)
             target = self.repo / path
-            if target.is_symlink() or not target.is_file():
-                raise ValueError('Commit path must be a regular file: ' + path)
-        self.git('add','-f','--',*paths)
+            if target.is_symlink():
+                raise ValueError('Commit path must not be a symlink: ' + path)
+            if not target.is_file():
+                if target.exists() or review['file_blobs'].get(path) is not None:
+                    raise ValueError('Commit path must be a regular file or reviewed deletion: ' + path)
+                entries = [e for e in self.git('ls-files','--stage','-z','--',path).split('\0') if e]
+                if len(entries) != 1 or not entries[0].startswith(('100644 ', '100755 ')):
+                    raise ValueError('Deleted commit path must be a tracked regular file: ' + path)
+        self.git('add','-f','-A','--',*paths)
         staged=[p for p in self.git('diff','--cached','--name-only','-z').split('\0') if p]
         for path in staged: parts(path)
         if any(p not in paths for p in staged): raise ValueError('Unexpected staged paths; commit refused')
@@ -360,7 +366,7 @@ class Manager:
         if type(data.get('dry_run',False)) is not bool:
             raise ValueError('dry_run must be boolean')
         root=self.repo/'testing'
-        for name in ('play.py','tests.json','playbooks/acceptance.json'):
+        for name in ('play.py','test-manifest.json','playbooks/acceptance.json'):
             with Files(root).parent(name):
                 if not (root/name).is_file() or (root/name).is_symlink():
                     raise ValueError('Missing acceptance runner source: '+name)
