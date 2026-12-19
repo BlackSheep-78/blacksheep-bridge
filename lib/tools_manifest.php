@@ -28,6 +28,19 @@ function bridge_manifest_handler_arguments(): array {
             'expected_sha256' => ['type' => 'string', 'pattern' => '^[0-9a-f]{64}$'],
             'create' => ['type' => 'boolean'],
         ],
+        'rename' => [
+            'project' => ['type' => 'string'],
+            'path' => ['type' => 'string', 'minLength' => 1],
+            'environment' => ['type' => 'string'],
+            'expected_sha256' => ['type' => 'string', 'pattern' => '^[0-9a-f]{64}$'],
+            'destination' => ['type' => 'string', 'minLength' => 1],
+        ],
+        'delete' => [
+            'project' => ['type' => 'string'],
+            'path' => ['type' => 'string', 'minLength' => 1],
+            'environment' => ['type' => 'string'],
+            'expected_sha256' => ['type' => 'string', 'pattern' => '^[0-9a-f]{64}$'],
+        ],
     ];
 }
 
@@ -36,6 +49,8 @@ function bridge_manifest_required_arguments(string $name): array {
     return match ($name) {
         'read' => ['path'],
         'write' => ['path', 'content'],
+        'rename' => ['path', 'destination', 'expected_sha256'],
+        'delete' => ['path', 'expected_sha256'],
         default => [],
     };
 }
@@ -122,7 +137,7 @@ function bridge_manifest_tools(string $root): array {
                 throw new RuntimeException();
             }
             // A modifying tool must never advertise itself as read-only or idempotent.
-            if ($name === 'write') {
+            if (in_array($name, ['write', 'rename', 'delete'], true)) {
                 $hints = $entry->annotations ?? null;
                 if (!($hints instanceof stdClass) || ($hints->readOnlyHint ?? null) !== false ||
                     ($hints->destructiveHint ?? null) !== true || ($hints->idempotentHint ?? null) !== false ||
@@ -155,13 +170,10 @@ function bridge_manifest_projects(string $root): array {
 /** Authenticated transport context is supplied by the adapter, never by request arguments. */
 function bridge_manifest_execute(string $root, string $name, array $args, string $transport, array $instance, ?array $principal): array {
     if (!bridge_manifest_managed($name)) return ['ok'=>false,'error'=>'Tool unavailable','_http'=>403];
-    try { $tools = bridge_manifest_tools($root); }
-    catch (RuntimeException $e) { return ['ok'=>false,'error'=>'Tool manifest unavailable','_http'=>503]; }
-    if (!isset($tools[$name])) return ['ok'=>false,'error'=>'Tool unavailable','_http'=>403];
-    $tool = $tools[$name];
-    $settings = $tool['x-bridge'];
-    if (!$settings['enabled'] || !in_array($transport, $settings['transports'], true)) {
-        return ['ok'=>false,'error'=>'Tool disabled for this transport','_http'=>403];
+    // The manifest describes discovery only. It cannot veto an authenticated
+    // server operation; server permissions and worker checks remain authoritative.
+    if (!in_array($transport, ['mcp', 'rest'], true)) {
+        return ['ok'=>false,'error'=>'Unsupported transport','_http'=>403];
     }
     if (!bridge_core_allowed($instance, $name)) return ['ok'=>false,'error'=>'Action not authorized','_http'=>403];
     // OAuth currently admits one configured owner account at authorization time.

@@ -51,7 +51,7 @@ function bridge_core_parameters(string $bridgeEnvironment): array { return array
                     'status' => array('action' => 'status', 'project' => 'Same project used to submit the job', 'job_id' => 'Required: 32-character job ID from pull/install')); }
 
 function bridge_core_actions(): array {
-    return ['projects','list','scan','read','search','write','mkdir','git_status','git_history','diff','commit','push','pull','clone_repository','create_repository','test','install','status'];
+    return ['projects','list','scan','read','search','write','mkdir','rename','delete','git_status','git_history','diff','commit','push','pull','clone_repository','create_repository','test','install','status'];
 }
 function bridge_core_allowed(array $instance, string $action): bool {
     return in_array($action, bridge_core_actions(), true) && in_array($action, $instance['permissions'] ?? [], true);
@@ -61,15 +61,23 @@ function bridge_core_mcp_tools(string $root): array {
     foreach (['bridge_info'=>'Return non-sensitive adapter information.', 'private_ping'=>'Return synthetic authenticated data.', 'oauth_status'=>'Verify OAuth authentication.'] as $name=>$description) {
         $tools[] = ['name'=>$name,'description'=>$description,'inputSchema'=>['type'=>'object','properties'=>(object)[],'additionalProperties'=>false]];
     }
-    $registry = bridge_manifest_tools($root);
     $instance = bridge_core_instance($root);
     foreach (bridge_core_actions() as $action) {
         if (bridge_manifest_managed($action)) {
-            $definition = $registry[$action] ?? null;
-            if ($instance !== null && bridge_core_allowed($instance, $action) &&
-                $definition !== null && $definition['x-bridge']['enabled'] && in_array('mcp', $definition['x-bridge']['transports'], true)) {
-                unset($definition['x-bridge']);
-                $tools[] = $definition;
+            // Tool discovery comes from the fixed server API contract, never
+            // from a project-specific manifest or its validation state.
+            if ($instance !== null && bridge_core_allowed($instance, $action)) {
+                $properties = bridge_manifest_handler_arguments()[$action];
+                $tools[] = [
+                    'name' => $action,
+                    'description' => 'Authorized server file operation: ' . $action,
+                    'inputSchema' => [
+                        'type' => 'object',
+                        'properties' => (object)$properties,
+                        'required' => bridge_manifest_required_arguments($action),
+                        'additionalProperties' => false,
+                    ],
+                ];
             }
             continue;
         }

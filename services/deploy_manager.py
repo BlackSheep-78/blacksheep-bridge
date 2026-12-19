@@ -677,8 +677,8 @@ class Registry:
                     elif action=='read': result=files.read(path)
                     elif action=='write': result=files.write(data)
                     elif action=='mkdir': result=files.mkdir(path)
-                     elif action=='rename': result=files.rename(data)
-                     elif action=='delete': result=files.delete(data)
+                    elif action=='rename': result=files.rename(data)
+                    elif action=='delete': result=files.delete(data)
                     else: result=files.search(path,data.get('query'),data.get('offset',0))
                     return dict(ok=True,environment=self.environment,**result)
         if action == 'projects':
