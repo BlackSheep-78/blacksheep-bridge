@@ -124,6 +124,16 @@ class Manager:
         if proc.returncode:
             raise RuntimeError('Installer failed; inspect log_tail')
 
+    def dev_test_worktree_allowed(self):
+        """Repository-owned DEV test policy; never relax install/push safeguards."""
+        if self.environment != 'dev':
+            return False
+        policy_file = self.repo / 'bridge-workflow.json'
+        if policy_file.is_symlink() or not policy_file.is_file():
+            return False
+        policy = json.loads(policy_file.read_text())
+        return policy.get('dev_testing', {}).get('allow_uncommitted_worktree') is True
+
     def test_commit(self, job, commit, worktree=False):
         # Tests execute only from this instance checkout; installers are not invoked.
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
@@ -456,6 +466,20 @@ class Manager:
                     return dict(ok=True, **self.snapshot(data.get('paths')))
         if op == 'status':
             job = data.get('job_id')
+            if job is None:
+                # The server's job manager owns lookup semantics; callers need not know an ID.
+                jobs = []
+                for path in self.state.glob('*.json'):
+                    try:
+                        item = json.loads(path.read_text())
+                        if isinstance(item, dict) and item.get('job_id') == path.stem:
+                            jobs.append(item)
+                    except (OSError, ValueError):
+                        continue
+                jobs.sort(key=lambda item: item.get('created_at', 0), reverse=True)
+                if data.get('latest') is True:
+                    return {'ok': True, 'job': jobs[0] if jobs else None}
+                return {'ok': True, 'jobs': jobs[:50]}
             if not isinstance(job, str) or not re.fullmatch(r'[0-9a-f]{32}', job):
                 raise ValueError('A valid job_id is required')
             p = self.state / (job + '.json')
@@ -545,7 +569,7 @@ class Manager:
                 job.update(state='running', started_at=time.time())
                 self.save(job)
                 job.setdefault('trace', []).append(trace_event('job_started'))
-                self.validate_at(self.repo, clean=job['action'] not in ('commit','push') and not (job['action'] == 'test' and job.get('suite') in ('worktree_syntax', 'dev_worktree')))
+                self.validate_at(self.repo, clean=job['action'] not in ('commit','push') and not (job['action'] == 'test' and (job.get('suite') in ('worktree_syntax', 'dev_worktree') or self.dev_test_worktree_allowed())))
                 job['trace'].append(trace_event('repository_validated'))
                 before = self.git('rev-parse', 'HEAD')
                 job['previous_commit'] = before
@@ -575,7 +599,7 @@ class Manager:
                     if job['action'] == 'test' and job.get('suite') == 'worktree_syntax':
                         self.validate_worktree_sources(job, before)
                     elif job['action'] == 'test':
-                        self.test_commit(job, before, worktree=job.get('suite') == 'dev_worktree')
+                        self.test_commit(job, before, worktree=job.get('suite') == 'dev_worktree' or self.dev_test_worktree_allowed())
                         job.update(commit=before, tests='passed')
                         job['trace'].append(trace_event('instance_tests_passed'))
                     elif job['action'] == 'https_activate':

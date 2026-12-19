@@ -6,7 +6,7 @@ spec=importlib.util.spec_from_file_location('deploy',Path(__file__).parent/'serv
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 class Manager(m.Manager):
  def health(self):return []
- def test_commit(self,job,commit):
+ def test_commit(self,job,commit,worktree=False):
   self.validate();(self.state/('tested-blacksheep-bridge-'+commit+'.json')).write_text(json.dumps({'passed':True,'commit':commit}))
 class Fixture(unittest.TestCase):
  def setUp(self):
@@ -74,7 +74,7 @@ class IsolationTests(Fixture):
   self.managers['dev'].save({'job_id':'a'*32,'state':'running'});self.managers['dev'].recover();self.assertEqual(json.loads((self.managers['dev'].state/('a'*32+'.json')).read_text())['state'],'interrupted');self.assertFalse(list(self.managers['live'].state.glob('*.json')))
  def test_real_test_runner_uses_only_own_checkout(self):
   manager=self.managers['live']
-  with patch.object(m.subprocess,'run',return_value=Mock(returncode=0)) as run,patch.object(manager,'validate'),patch.object(manager,'git',return_value=self.initial):m.Manager.test_commit(manager,{'job_id':'b'*32},self.initial)
+  with patch.object(m.subprocess,'run',return_value=Mock(returncode=0)) as run,patch.object(manager,'validate_at'),patch.object(manager,'git',return_value=self.initial):m.Manager.test_commit(manager,{'job_id':'b'*32},self.initial)
   self.assertEqual(run.call_count,5);self.assertTrue(all(c.kwargs['cwd']==str(self.repos['live']) for c in run.call_args_list))
  def test_failed_tests_do_not_create_receipt(self):
   manager=self.managers['dev']

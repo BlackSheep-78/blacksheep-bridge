@@ -139,10 +139,11 @@ function bridge_core_mcp_call(string $root,string $name,array $args=[],?array $i
         if (isset($args['environment']) && $args['environment'] !== 'dev') return ['error'=>'Environment mismatch'];
         if (!isset($args['project']) || !is_string($args['project']) ||
             !preg_match('/^[a-z][a-z0-9-]{1,63}$/D', $args['project'])) return ['error'=>'Registered project required'];
-        if (!isset($args['job_id']) || !is_string($args['job_id']) ||
-            !preg_match('/^[a-f0-9]{32}$/D', $args['job_id'])) return ['error'=>'Valid test job ID required'];
-        $r = bridge_core_dispatch($root, ['action'=>'status','environment'=>'dev',
-            'project'=>$args['project'],'job_id'=>$args['job_id']]);
+        if (isset($args['job_id']) && (!is_string($args['job_id']) ||
+            !preg_match('/^[a-f0-9]{32}$/D', $args['job_id']))) return ['error'=>'Invalid test job ID'];
+        $request = ['action'=>'status','environment'=>'dev','project'=>$args['project']];
+        if (isset($args['job_id'])) $request['job_id'] = $args['job_id'];
+        $r = bridge_core_dispatch($root, $request);
         return ['text'=>'Bridge test status result:\n'.json_encode($r,JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE),
             'isError'=>($r['ok']??false)!==true];
     }

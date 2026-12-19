@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "dev_testing": {
+    "allow_uncommitted_worktree": true
+  },
+  "note": "DEV tests may run on a dirty worktree; no deployment receipt is issued. Install and push safeguards remain unchanged."
+}
