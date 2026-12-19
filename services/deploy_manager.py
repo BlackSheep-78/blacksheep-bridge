@@ -18,7 +18,7 @@ import contextlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_access import Files, parts, MAX_REQUEST_BYTES
 
-AUTHORING_ACTIONS = ('https_activate','clone_repository','create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','rename','delete','git_status','git_history','diff','commit','push')
+AUTHORING_ACTIONS = ('https_activate','clone_repository','create_repository','projects','status','pull','test','install','list','scan','read','search','write','mkdir','rename','delete','git_status','git_history','diff','commit','push','service_control')
 DEPLOYMENT_ACTIONS = ('https_activate','clone_repository','projects','status','pull','install')
 FILE_ACTIONS = ('list','scan','read','search','write','mkdir','rename','delete')
 
@@ -124,7 +124,7 @@ class Manager:
         if proc.returncode:
             raise RuntimeError('Installer failed; inspect log_tail')
 
-    def test_commit(self, job, commit):
+    def test_commit(self, job, commit, worktree=False):
         # Tests execute only from this instance checkout; installers are not invoked.
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
         commands = self.config.get('test_commands')
@@ -145,9 +145,13 @@ class Manager:
                     stdout=log, stderr=subprocess.STDOUT, timeout=180)
                 if proc.returncode:
                     raise RuntimeError('Instance tests failed; inspect log_tail')
-        self.validate()
+        self.validate_at(self.repo, clean=not worktree)
         if self.git('rev-parse', 'HEAD') != commit:
             raise ValueError('Instance commit changed during tests')
+        if worktree:
+            job['tests'] = 'passed_uncommitted_worktree'
+            job['commit'] = commit
+            return  # Never issue a deployment receipt for an uncommitted worktree.
         receipt = self.state / ('tested-' + self.config.get('project', 'blacksheep-bridge') + '-' + commit + '.json')
         temp = receipt.with_suffix('.tmp')
         temp.write_text(json.dumps({'commit': commit, 'passed': True, 'job_id': job['job_id']}))
@@ -409,8 +413,10 @@ class Manager:
                 raise ValueError('Worker update is in progress; poll its existing job status')
         if op == 'test' and data.get('suite') == 'acceptance':
             return self.acceptance_request(data)
-        if op == 'test' and data.get('suite', 'internal') not in ('internal', 'worktree_syntax'):
-            raise ValueError('suite must be internal, acceptance, or worktree_syntax')
+        if op == 'test' and data.get('suite', 'internal') not in ('internal', 'worktree_syntax', 'dev_worktree'):
+            raise ValueError('suite must be internal, acceptance, dev_worktree, or worktree_syntax')
+        if op == 'test' and data.get('suite') == 'dev_worktree' and self.environment != 'dev':
+            raise ValueError('Uncommitted worktree tests are DEV only')
         if op == 'test' and data.get('suite') == 'worktree_syntax' and (self.environment != 'dev' or self.config.get('project') != 'blacksheep-storm'):
             raise ValueError('Worktree syntax preflight is Storm DEV only')
         if op in ('git_status','git_history','diff'):
@@ -539,7 +545,7 @@ class Manager:
                 job.update(state='running', started_at=time.time())
                 self.save(job)
                 job.setdefault('trace', []).append(trace_event('job_started'))
-                self.validate_at(self.repo, clean=job['action'] not in ('commit','push') and not (job['action'] == 'test' and job.get('suite') == 'worktree_syntax'))
+                self.validate_at(self.repo, clean=job['action'] not in ('commit','push') and not (job['action'] == 'test' and job.get('suite') in ('worktree_syntax', 'dev_worktree')))
                 job['trace'].append(trace_event('repository_validated'))
                 before = self.git('rev-parse', 'HEAD')
                 job['previous_commit'] = before
@@ -569,7 +575,7 @@ class Manager:
                     if job['action'] == 'test' and job.get('suite') == 'worktree_syntax':
                         self.validate_worktree_sources(job, before)
                     elif job['action'] == 'test':
-                        self.test_commit(job, before)
+                        self.test_commit(job, before, worktree=job.get('suite') == 'dev_worktree')
                         job.update(commit=before, tests='passed')
                         job['trace'].append(trace_event('instance_tests_passed'))
                     elif job['action'] == 'https_activate':
@@ -681,6 +687,12 @@ class Registry:
                     elif action=='delete': result=files.delete(data)
                     else: result=files.search(path,data.get('query'),data.get('offset',0))
                     return dict(ok=True,environment=self.environment,**result)
+        if action == 'service_control':
+            from service_control_handler import handle as service_handle
+            return dict(ok=True, environment=self.environment,
+                        **service_handle({'environment': self.environment,
+                                          'action': data.get('service_action'),
+                                          'unit': data.get('unit')}, authorized=True))
         if action == 'projects':
             return {'ok': True, 'environment': self.environment, 'default_project': 'blacksheep-bridge', 'worker_commit': self.managers['blacksheep-bridge'].worker_revision, 'projects': [
                 {'project': name, 'branch': manager.config['branch'],

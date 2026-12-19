@@ -5,8 +5,8 @@
   "source_of_truth": true,
   "counts": {
     "acceptance": 60,
-    "verification": 55,
-    "total": 115
+    "verification": 66,
+    "total": 126
   },
   "tests": [
     {
@@ -1273,6 +1273,127 @@
       "source_method": "test_check",
       "file": "tests/acceptance/mcp-auth/mcp_auth_0010.py",
       "enabled": true
+    },
+    {
+      "id": "VER-RENAME-DELETE-0001",
+      "name": "rename preserves content and removes source",
+      "purpose": "Verify rename preserves file content and removes original path.",
+      "category": "verification",
+      "source_file": "test_rename_delete.py",
+      "source_class": "RenameDeleteTests",
+      "source_method": "test_rename_preserves_content_and_removes_source",
+      "enabled": true,
+      "file": "test_rename_delete.py"
+    },
+    {
+      "id": "VER-RENAME-DELETE-0002",
+      "name": "rename rejects existing destination",
+      "purpose": "Verify rename refuses to overwrite an existing destination.",
+      "category": "verification",
+      "source_file": "test_rename_delete.py",
+      "source_class": "RenameDeleteTests",
+      "source_method": "test_rename_rejects_existing_destination",
+      "enabled": true,
+      "file": "test_rename_delete.py"
+    },
+    {
+      "id": "VER-RENAME-DELETE-0003",
+      "name": "rename rejects stale digest",
+      "purpose": "Verify rename rejects a stale SHA-256.",
+      "category": "verification",
+      "source_file": "test_rename_delete.py",
+      "source_class": "RenameDeleteTests",
+      "source_method": "test_rename_rejects_stale_digest",
+      "enabled": true,
+      "file": "test_rename_delete.py"
+    },
+    {
+      "id": "VER-RENAME-DELETE-0004",
+      "name": "delete removes only matching file",
+      "purpose": "Verify delete removes a file only when SHA-256 matches.",
+      "category": "verification",
+      "source_file": "test_rename_delete.py",
+      "source_class": "RenameDeleteTests",
+      "source_method": "test_delete_removes_only_matching_file",
+      "enabled": true,
+      "file": "test_rename_delete.py"
+    },
+    {
+      "id": "VER-RENAME-DELETE-0005",
+      "name": "delete rejects stale digest",
+      "purpose": "Verify delete rejects a stale SHA-256.",
+      "category": "verification",
+      "source_file": "test_rename_delete.py",
+      "source_class": "RenameDeleteTests",
+      "source_method": "test_delete_rejects_stale_digest",
+      "enabled": true,
+      "file": "test_rename_delete.py"
+    },
+    {
+      "id": "VER-RENAME-DELETE-0006",
+      "name": "operations reject path traversal",
+      "purpose": "Verify rename and delete reject path traversal.",
+      "category": "verification",
+      "source_file": "test_rename_delete.py",
+      "source_class": "RenameDeleteTests",
+      "source_method": "test_operations_reject_path_traversal",
+      "enabled": true,
+      "file": "test_rename_delete.py"
+    },
+    {
+      "id": "VER-RENAME-DELETE-0007",
+      "name": "operations reject symlink source",
+      "purpose": "Verify rename and delete reject symlink sources.",
+      "category": "verification",
+      "source_file": "test_rename_delete.py",
+      "source_class": "RenameDeleteTests",
+      "source_method": "test_operations_reject_symlink_source",
+      "enabled": true,
+      "file": "test_rename_delete.py"
+    },
+    {
+      "id": "VER-SERVICE-CONTROL-0001",
+      "name": "rejects unlisted unit",
+      "purpose": "Verify service control rejects units outside the DEV allowlist.",
+      "category": "verification",
+      "source_file": "test_service_control.py",
+      "source_class": "ServiceControlTests",
+      "source_method": "test_rejects_unlisted_unit",
+      "enabled": true,
+      "file": "test_service_control.py"
+    },
+    {
+      "id": "VER-SERVICE-CONTROL-0002",
+      "name": "rejects unknown action",
+      "purpose": "Verify service control rejects unsupported operations.",
+      "category": "verification",
+      "source_file": "test_service_control.py",
+      "source_class": "ServiceControlTests",
+      "source_method": "test_rejects_unknown_action",
+      "enabled": true,
+      "file": "test_service_control.py"
+    },
+    {
+      "id": "VER-SERVICE-CONTROL-0003",
+      "name": "status reports instance identity",
+      "purpose": "Verify service status includes systemd process and invocation identifiers.",
+      "category": "verification",
+      "source_file": "test_service_control.py",
+      "source_class": "ServiceControlTests",
+      "source_method": "test_status_queries_systemd_and_instance",
+      "enabled": true,
+      "file": "test_service_control.py"
+    },
+    {
+      "id": "VER-SERVICE-CONTROL-0004",
+      "name": "restart is delayed and acknowledged",
+      "purpose": "Verify self-restart is scheduled outside the request lifecycle.",
+      "category": "verification",
+      "source_file": "test_service_control.py",
+      "source_class": "ServiceControlTests",
+      "source_method": "test_restart_is_delayed_and_acknowledged",
+      "enabled": true,
+      "file": "test_service_control.py"
     }
   ]
 }

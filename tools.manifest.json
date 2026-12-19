@@ -270,6 +270,60 @@
         ],
         "authorization": "owner"
       }
+    },
+    {
+      "name": "service_control",
+      "description": "Authorize a narrowly allowlisted DEV system service operation; the service manager owns execution and state.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "dev"
+            ]
+          },
+          "service_action": {
+            "type": "string",
+            "enum": [
+              "start",
+              "stop",
+              "restart",
+              "status"
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "blacksheep-deploy-dev.service"
+            ]
+          }
+        },
+        "required": [
+          "environment",
+          "service_action",
+          "unit"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "x-bridge": {
+        "enabled": true,
+        "handler": "service_control",
+        "transports": [
+          "mcp",
+          "rest"
+        ],
+        "authorization": "owner"
+      }
     }
   ]
 }

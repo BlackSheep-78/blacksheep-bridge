@@ -35,6 +35,12 @@ function bridge_manifest_handler_arguments(): array {
             'expected_sha256' => ['type' => 'string', 'pattern' => '^[0-9a-f]{64}$'],
             'destination' => ['type' => 'string', 'minLength' => 1],
         ],
+        'service_control' => [
+            'project' => ['type' => 'string'],
+            'environment' => ['type' => 'string', 'enum' => ['dev']],
+            'service_action' => ['type' => 'string', 'enum' => ['start','stop','restart','status']],
+            'unit' => ['type' => 'string', 'enum' => ['blacksheep-deploy-dev.service']],
+        ],
         'delete' => [
             'project' => ['type' => 'string'],
             'path' => ['type' => 'string', 'minLength' => 1],
@@ -51,6 +57,7 @@ function bridge_manifest_required_arguments(string $name): array {
         'write' => ['path', 'content'],
         'rename' => ['path', 'destination', 'expected_sha256'],
         'delete' => ['path', 'expected_sha256'],
+        'service_control' => ['environment', 'service_action', 'unit'],
         default => [],
     };
 }
