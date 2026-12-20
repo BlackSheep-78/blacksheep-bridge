@@ -5,6 +5,8 @@ require_once __DIR__ . '/lib/bridge_core.php';
 $cases = [
     ['internal', 'blacksheep-storm', true],
     ['internal', 'blacksheep-bridge', true],
+    ['playbook', 'blacksheep-core', true],
+    ['playbook', 'blacksheep-bridge', true],
     ['worktree_syntax', 'blacksheep-storm', true],
     ['worktree_syntax', 'blacksheep-bridge', false],
     ['worktree_syntax', null, false],

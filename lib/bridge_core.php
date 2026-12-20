@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/tools_manifest.php';
 require_once __DIR__ . '/oauth_execution_policy.php';
 function bridge_core_dev_test_suite_allowed(string $suite, ?string $project): bool {
-    return ($suite === 'acceptance' && $project === 'blacksheep-bridge') || $suite === 'internal' || ($suite === 'worktree_syntax' && $project === 'blacksheep-storm');
+    return ($suite === 'acceptance' && $project === 'blacksheep-bridge') || $suite === 'internal' || $suite === 'playbook' || ($suite === 'worktree_syntax' && $project === 'blacksheep-storm');
 }
 
 /**
