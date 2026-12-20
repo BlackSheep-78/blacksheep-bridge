@@ -134,12 +134,21 @@ class Manager:
         policy = json.loads(policy_file.read_text())
         return policy.get('dev_testing', {}).get('allow_uncommitted_worktree') is True
 
+    def repository_playbook_entry(self):
+        """Discover the fixed DEV entry point independently of test manifests."""
+        if self.environment != 'dev':
+            return None
+        entry = self.repo / 'play.py'
+        if entry.is_symlink() or not entry.is_file() or entry.resolve().parent != self.repo.resolve():
+            return None
+        return entry
+
     def run_repository_playbook(self, job, commit):
         """Run repository-owned DEV playbook without deployment receipts."""
         if self.environment != 'dev':
             raise ValueError('Playbook execution is DEV only')
-        entry = self.repo / 'play.py'
-        if entry.is_symlink() or not entry.is_file() or entry.resolve().parent != self.repo.resolve():
+        entry = self.repository_playbook_entry()
+        if entry is None:
             raise ValueError('Repository has no safe root play.py')
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
         with (self.state / (job['job_id'] + '.log')).open('ab') as log:
@@ -159,7 +168,7 @@ class Manager:
             from repository_tests import approved_test_commands
             commands = approved_test_commands(self.repo)
         if commands is None: commands = [
-            ['/usr/bin/python3', '-m', 'unittest', '-q', 'test_deploy.py', 'test_files.py', 'test_rename_delete.py'],
+            ['/usr/bin/python3', '-m', 'unittest', '-q', 'test_deploy.py', 'test_files.py', 'test_rename_delete.py', 'test_playbook_discovery.py'],
             ['/usr/bin/php', '-l', 'public/index.php'],
             ['/usr/bin/php', '-l', 'templates/response.php'],
             *([
@@ -291,7 +300,12 @@ class Manager:
         actions = set(self.permissions) - {'projects'}
         if self.config.get('project', 'blacksheep-bridge') != 'blacksheep-bridge': actions.difference_update({'create_repository', 'clone_repository'})
         if not self.config.get('installer'): actions.discard('install')
-        if self.config.get('test_commands') == [] and not (self.repo / 'bridge-tests.json').is_file(): actions.discard('test')
+        # A DEV playbook is an independent, already-authorized test suite.
+        # Its repository owns the orchestration; do not require a Bridge test manifest.
+        if ('test' in actions and self.repository_playbook_entry() is None
+                and self.config.get('test_commands') == []
+                and not (self.repo / 'bridge-tests.json').is_file()):
+            actions.discard('test')
         return sorted(actions)
 
     def snapshot(self, paths=None):
