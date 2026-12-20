@@ -134,6 +134,23 @@ class Manager:
         policy = json.loads(policy_file.read_text())
         return policy.get('dev_testing', {}).get('allow_uncommitted_worktree') is True
 
+    def run_repository_playbook(self, job, commit):
+        """Run repository-owned DEV playbook without deployment receipts."""
+        if self.environment != 'dev':
+            raise ValueError('Playbook execution is DEV only')
+        entry = self.repo / 'play.py'
+        if entry.is_symlink() or not entry.is_file() or entry.resolve().parent != self.repo.resolve():
+            raise ValueError('Repository has no safe root play.py')
+        env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
+        with (self.state / (job['job_id'] + '.log')).open('ab') as log:
+            proc = subprocess.run(['/usr/bin/python3', str(entry), '--all'], cwd=str(self.repo),
+                                  env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                  stderr=subprocess.STDOUT, timeout=180, check=False)
+        job['playbook_exit_code'] = proc.returncode
+        job['commit'] = commit
+        if proc.returncode:
+            raise RuntimeError('Playbook failed; inspect log_tail')
+
     def test_commit(self, job, commit, worktree=False):
         # Tests execute only from this instance checkout; installers are not invoked.
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
@@ -429,8 +446,10 @@ class Manager:
                 raise ValueError('Worker update is in progress; poll its existing job status')
         if op == 'test' and data.get('suite') == 'acceptance':
             return self.acceptance_request(data)
-        if op == 'test' and data.get('suite', 'internal') not in ('internal', 'worktree_syntax', 'dev_worktree'):
-            raise ValueError('suite must be internal, acceptance, dev_worktree, or worktree_syntax')
+        if op == 'test' and data.get('suite', 'internal') not in ('internal', 'worktree_syntax', 'dev_worktree', 'playbook'):
+            raise ValueError('suite must be internal, acceptance, dev_worktree, worktree_syntax, or playbook')
+        if op == 'test' and data.get('suite') == 'playbook' and self.environment != 'dev':
+            raise ValueError('Playbook execution is DEV only')
         if op == 'test' and data.get('suite') == 'dev_worktree' and self.environment != 'dev':
             raise ValueError('Uncommitted worktree tests are DEV only')
         if op == 'test' and data.get('suite') == 'worktree_syntax' and (self.environment != 'dev' or self.config.get('project') != 'blacksheep-storm'):
@@ -517,7 +536,7 @@ class Manager:
                 raise ValueError('hostname and certificate_directory required')
             from https_manager import validate_https_plan
             validate_https_plan(self.registry_config, self.config['project'], data['hostname'])
-        if op == 'test' and self.config.get('test_commands') == [] and not (self.repo / 'bridge-tests.json').is_file(): raise ValueError('No tests configured for this project')
+        if op == 'test' and data.get('suite') != 'playbook' and self.config.get('test_commands') == [] and not (self.repo / 'bridge-tests.json').is_file(): raise ValueError('No tests configured for this project')
         if op in ('commit','push'):
             if not isinstance(data.get('expected_head'),str) or not re.fullmatch(r'[0-9a-f]{40}',data['expected_head']):
                 raise ValueError('expected_head must be the full reviewed commit hash')
@@ -602,7 +621,9 @@ class Manager:
                 else:
                     if before != job['requested_commit']:
                         raise ValueError('Repository commit changed; run pull and review again')
-                    if job['action'] == 'test' and job.get('suite') == 'worktree_syntax':
+                    if job['action'] == 'test' and job.get('suite') == 'playbook':
+                        self.run_repository_playbook(job, before)
+                    elif job['action'] == 'test' and job.get('suite') == 'worktree_syntax':
                         self.validate_worktree_sources(job, before)
                     elif job['action'] == 'test':
                         self.test_commit(job, before, worktree=job.get('suite') == 'dev_worktree' or self.dev_test_worktree_allowed())
