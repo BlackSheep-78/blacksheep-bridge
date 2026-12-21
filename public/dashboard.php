@@ -4,7 +4,26 @@ $nonce = base64_encode(random_bytes(18));
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
-header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{$nonce}'; base-uri 'none'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{$nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+// Only deliberate, authenticated Bridge-published messages are displayed here.
+// Never expose private execution job logs through the public TV dashboard.
+function dashboardMessage(): ?array {
+    $path=dirname(__DIR__).'/dashboard-message.log';
+    if (is_link($path)||!is_file($path)||!is_readable($path)) return null;
+    $raw=@file_get_contents($path,false,null,0,8193);
+    if (!is_string($raw)||strlen($raw)>8192) return null;
+    $m=json_decode($raw,true);
+    if (!is_array($m)||($m['version']??null)!==1) return null;
+    foreach (['id','title','message','kind','status'] as $field) if (!is_string($m[$field]??null)) return null;
+    if (!preg_match('/^[a-zA-Z0-9_-]{1,80}$/D',$m['id'])||strlen($m['title'])>128||strlen($m['message'])>4096) return null;
+    if (!in_array($m['kind'],['text','execution'],true)||!in_array($m['status'],['info','running','passed','failed','warning'],true)) return null;
+    return ['id'=>$m['id'],'title'=>$m['title'],'message'=>$m['message'],'kind'=>$m['kind'],'status'=>$m['status']];
+}
+if (($_GET['message']??null)==='1') {
+    header('Content-Type: application/json; charset=UTF-8');
+    echo json_encode(['message'=>dashboardMessage()],JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
 $types=['system','server','service','project','repository','deployment','domain'];
 function coreRule(string $relative): array {
     $allowed=['dashboard-table-layout.json','dashboard-state.json','dashboard-tables/system.json','dashboard-tables/server.json','dashboard-tables/service.json','dashboard-tables/project.json','dashboard-tables/repository.json','dashboard-tables/deployment.json','dashboard-tables/domain.json','dashboard-tables/relationships.json'];
@@ -60,7 +79,18 @@ button{color:#e6edf7;font:inherit;background:#152231;border:1px solid #34495c;bo
 .empty{position:absolute;top:45%;width:100%;text-align:center;color:#a8bdce;pointer-events:none}
 .flat{position:absolute;inset:16px;background:#111b26;border:1px solid #33495b;border-radius:10px;padding:18px;overflow:hidden}.flat h2{margin-bottom:14px}.flat table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:14px}.flat th,.flat td{border-bottom:1px solid #2c4050;padding:12px 10px;vertical-align:top;text-align:left;overflow-wrap:anywhere;line-height:1.4}.flat th{font-weight:600;color:#5de1e0;background:#1b2b39}.flat td{color:#d1dfeb}.flat tr:nth-child(even){background:#152331}
 @media(max-width:620px){main{padding:9px}header{padding:10px 4vw}h1{font-size:18px}.refresh-number{font-size:29px}.toolbar button{font-size:12px;padding:5px 8px}.meta{display:none}.flat{inset:6px;padding:7px}.flat table{font-size:10px}.flat th,.flat td{padding:5px}}
-.tree-panel{position:absolute;inset:0;overflow:auto;padding:24px 36px;background:rgba(9,16,25,.94)}.tree-line{margin-left:26px;border-left:1px solid #34495c;padding-left:18px}.tree-item{display:block;width:max-content;min-width:230px;max-width:95%;text-align:left;margin:7px 0;padding:10px 14px;border:1px solid #33485a;border-radius:8px;background:#152230;color:#e6edf7}.tree-item:focus,.tree-item:hover{border-color:#5de1e0}.tree-kind{font:11px monospace;color:#83c5c5;margin-left:12px}.tree-link{color:#d7b778;font-size:12px;margin-left:8px}.tree-help{color:#9ab5c6;margin:0 0 16px}.tree-empty{color:#9ab5c6;margin:12px 0}[hidden]{display:none!important}</style>
+.tree-panel{position:absolute;inset:0;overflow:auto;padding:24px 36px;background:rgba(9,16,25,.94)}.tree-line{margin-left:26px;border-left:1px solid #34495c;padding-left:18px}.tree-item{display:block;width:max-content;min-width:230px;max-width:95%;text-align:left;margin:7px 0;padding:10px 14px;border:1px solid #33485a;border-radius:8px;background:#152230;color:#e6edf7}.tree-item:focus,.tree-item:hover{border-color:#5de1e0}.tree-kind{font:11px monospace;color:#83c5c5;margin-left:12px}.tree-link{color:#d7b778;font-size:12px;margin-left:8px}.tree-help{color:#9ab5c6;margin:0 0 16px}.tree-empty{color:#9ab5c6;margin:12px 0}[hidden]{display:none!important}
+.message-window{position:absolute;z-index:20;right:4%;bottom:4%;width:min(720px,92%);max-height:88%;display:flex;flex-direction:column;border:1px solid #5de1e0;border-radius:12px;box-shadow:0 20px 55px #000b;background:#101b28;overflow:hidden}
+.message-heading{display:flex;align-items:center;gap:12px;flex-shrink:0;background:#1f3345;border-bottom:1px solid #34495c;padding:11px 15px}
+.message-heading h2{flex:1;min-width:0;overflow-wrap:anywhere;font-size:19px}
+.message-status{font:650 13px monospace;text-transform:uppercase;color:#5de1e0}
+.message-window[data-status="failed"] .message-status{color:#ff9797}
+.message-window[data-status="passed"] .message-status{color:#72d9a8}
+.message-window[data-status="warning"] .message-status{color:#f0d27c}
+.message-heading button{min-height:32px;padding:4px 10px}
+.message-body{padding:18px 20px;margin:0;min-height:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:16px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;color:#e6edf7}
+@media(max-width:620px){.message-heading{padding:8px}.message-heading h2{font-size:15px}.message-body{font-size:12px;padding:10px}.message-window{right:3%;bottom:3%;width:94%}}
+</style>
 </head>
 <body>
 <header><h1>Blacksheep Dashboard</h1><span id="refresh-count" class="refresh-number" role="timer" aria-label="Seconds until page refresh">15</span></header>
@@ -68,6 +98,10 @@ button{color:#e6edf7;font:inherit;background:#152231;border:1px solid #34495c;bo
 <div class="toolbar"><div class="toolbar-left"><h2 id="view-title">Infrastructure</h2><span id="count" class="meta"></span></div><div class="toolbar-right"><button id="overview">Overview</button><button id="explore">Explore tree</button><button id="flatten" disabled>Flatten</button></div></div>
 <div class="workspace" id="workspace">
 <div class="world" id="world"><canvas class="lines" id="lines" aria-hidden="true"></canvas><div class="cards" id="cards"></div></div>
+<section class="message-window" id="message-window" aria-live="polite" aria-labelledby="message-title" hidden>
+<div class="message-heading"><h2 id="message-title">Message</h2><span id="message-status" class="message-status"></span><button type="button" id="message-close" aria-label="Close message">Close</button></div>
+<pre id="message-body" class="message-body"></pre>
+</section>
 <div class="flat" id="flat" hidden></div><div class="tree-panel" id="tree" hidden></div><div class="empty" id="empty" hidden>Core table data is not available.</div>
 </div>
 <div class="bottom"><span id="status" class="status"></span><span id="selection" class="status"></span></div>
@@ -139,5 +173,31 @@ el('overview').onclick=overview;el('explore').onclick=function(){if(view==='tree
 window.addEventListener('resize',fit);render();save();
 var counter=el('refresh-count'),deadline=Date.now()+15000,timer=window.setInterval(function(){var remain=Math.max(0,Math.ceil((deadline-Date.now())/1000));counter.textContent=String(remain);if(remain===0){window.clearInterval(timer);save();window.setTimeout(function(){window.location.reload()},150)}},100);
 }());
+(function(){
+var panel=document.getElementById('message-window'),current=null,busy=false,dismissed=null;
+try{dismissed=sessionStorage.getItem('blacksheep-dashboard-dismissed-message')}catch(e){}
+function show(m){
+  if(!m||typeof m.id!=='string'){current=null;panel.hidden=true;return}
+  if(m.id===dismissed){current=m.id;panel.hidden=true;return}
+  if(m.id===current&&!panel.hidden)return;
+  current=m.id;panel.dataset.status=m.status;
+  document.getElementById('message-title').textContent=m.title;
+  document.getElementById('message-status').textContent=m.status;
+  document.getElementById('message-body').textContent=m.message;
+  panel.hidden=false;
+}
+document.getElementById('message-close').onclick=function(){
+  dismissed=current;panel.hidden=true;
+  try{sessionStorage.setItem('blacksheep-dashboard-dismissed-message',dismissed||'')}catch(e){}
+};
+function poll(){
+  if(busy||typeof fetch!=='function')return;busy=true;
+  fetch(location.pathname+'?message=1',{cache:'no-store'}).then(function(r){
+    if(!r.ok)throw new Error('Message request failed');return r.json();
+  }).then(function(data){show(data.message);busy=false}).catch(function(){busy=false});
+}
+show(<?= json_encode(dashboardMessage(),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_INVALID_UTF8_SUBSTITUTE) ?>);
+window.setInterval(poll,1500);poll();
+})();
 </script>
 </body></html>
