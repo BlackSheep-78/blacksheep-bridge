@@ -23,6 +23,20 @@ Once Bridge has established that a caller may use a capability, the underlying t
 
 This document is intentionally incremental. Additional capability boundaries will be added as Bridge v1 is developed.
 
+## Firm architecture decision  19 December 2026
+
+The Blacksheep Bridge repository contains **two distinct columns** with different change frequencies.
+
+**Left column  stable external communication boundary.** This is the interface contacted by ChatGPT plugins and other external clients. It authenticates users, controls which users may connect, controls which sections or groups of tools each user can discover and connect to, routes requests and returns responses. For now, access is restricted to our authorized users. Keep this interface minimal and stable; do not put file-operation rules or detailed server permissions here. Changes to this column may require external integration maintenance, so avoid changing its exposed contract unnecessarily.
+
+**Right column  evolving internal execution system.** This executes authorized operations on the server, owns fine-grained operational permissions, validation, filesystem safety, concurrency behavior and tool-specific rules. Detailed permissions can remain broadly permissive during our current single-team development phase, but mechanical safety checks must remain effective. Most implementation changes belong here.
+
+**Compatibility rule.** Update internal tools without changing the external tool names, schemas or communication contract whenever possible. A stable contract reduces client-side refresh or reconfiguration; it does not guarantee that every client will refresh its discovery automatically.
+
+**A36 application.** Rename-race protection and its tests belong in the right-column file-operation implementation (`services/file_access.py`), within the same repository. The left column should continue authenticating, exposing allowed tool groups and forwarding requests; it must not absorb rename logic. A36 is not complete until the file-operation fix is verified.
+
+This is the agreed architecture boundary for subsequent work. Revisit it explicitly before introducing a change that crosses columns.
+
 ## Git boundary
 
 For Git operations, Bridge has one authorization responsibility:

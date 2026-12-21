@@ -142,6 +142,7 @@ class AcceptanceJobTests(Fixture):
  def runner(self, fail=False):
   repo=self.repos['dev'];folder=repo/'testing';(folder/'playbooks').mkdir(parents=True)
   (folder/'tests.json').write_text('{"tests":[]}')
+  (folder/'test-manifest.json').write_text('{"tests":[]}')
   (folder/'playbooks'/'acceptance.json').write_text('{"name":"acceptance"}')
   (folder/'play.py').write_text("""import argparse,time
 p=argparse.ArgumentParser();p.add_argument('--playbook');p.add_argument('--host');p.add_argument('--dry-run',action='store_true');a=p.parse_args()

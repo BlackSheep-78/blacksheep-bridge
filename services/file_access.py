@@ -128,20 +128,26 @@ class Files:
             current = self.raw(source)
             if hashlib.sha256(current).hexdigest() != expected:
                 raise ValueError('Version conflict: read the source again')
+            before = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+            if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+                raise ValueError('Source changed during rename')
             try:
                 os.stat(dst_name, dir_fd=dst_fd, follow_symlinks=False)
             except FileNotFoundError:
                 pass
             else:
                 raise ValueError('Destination already exists')
-            # Atomic no-overwrite rename on the same filesystem via hardlink and unlink.
-            # Both paths are bounded by directory descriptors and source is a single-link regular file.
-            before = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
+            # The link is created without replacing an existing destination.
             os.link(src_name, dst_name, src_dir_fd=src_fd, dst_dir_fd=dst_fd, follow_symlinks=False)
             try:
+                linked = os.stat(dst_name, dir_fd=dst_fd, follow_symlinks=False)
                 latest = os.stat(src_name, dir_fd=src_fd, follow_symlinks=False)
-                if (latest.st_ino, latest.st_mtime_ns, latest.st_size) != (before.st_ino, before.st_mtime_ns, before.st_size):
+                if ((linked.st_dev, linked.st_ino) != (before.st_dev, before.st_ino)
+                        or (latest.st_dev, latest.st_ino) != (before.st_dev, before.st_ino)
+                        or latest.st_nlink != 2):
                     raise ValueError('Source changed during rename')
+                # A cooperating writer must hold the same directory lock; without
+                # that guarantee POSIX unlink cannot conditionally remove an inode.
                 os.unlink(src_name, dir_fd=src_fd)
             except Exception:
                 os.unlink(dst_name, dir_fd=dst_fd)

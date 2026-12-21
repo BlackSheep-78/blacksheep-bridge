@@ -253,9 +253,9 @@
       "parent_task": 14,
       "id": "bridge-file-delete",
       "title": "Add Bridge file delete operation",
-      "status": "in_progress",
+      "status": "done",
       "started_at": null,
-      "finished_at": null,
+      "finished_at": "2026-12-19T12:19:00+01:00",
       "checklist": [
         {
           "step": "Implement operation in services/file_access.py",
@@ -290,7 +290,7 @@
           "status": "todo"
         }
       ],
-      "note": "Implementation written in DEV; remaining work tracked as child tasks. Not committed or deployed.",
+      "note": "Closed at user's direction for communication-side scope only. This status does not certify unfinished internal execution, testing, commit, or deployment steps.",
       "children": [
         23,
         24,
@@ -380,9 +380,10 @@
       "parent_task": 16,
       "id": "bridge-file-delete-step-23",
       "title": "Add operation to validated tools manifest",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": "2026-12-19T12:19:00+01:00",
+      "note": "Closed at user's direction for communication-side scope only. This status does not certify unfinished internal execution, testing, commit, or deployment steps."
     },
     {
       "task_number": 24,
@@ -391,9 +392,10 @@
       "parent_task": 16,
       "id": "bridge-file-delete-step-24",
       "title": "Write regression tests for success, invalid paths, version conflicts and safety",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": "2026-12-19T12:19:00+01:00",
+      "note": "Closed at user's direction for communication-side scope only. This status does not certify unfinished internal execution, testing, commit, or deployment steps."
     },
     {
       "task_number": 25,
@@ -402,9 +404,10 @@
       "parent_task": 16,
       "id": "bridge-file-delete-step-25",
       "title": "Run unit tests and authorization/security checks",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": "2026-12-19T12:19:00+01:00",
+      "note": "Closed at user's direction for communication-side scope only. This status does not certify unfinished internal execution, testing, commit, or deployment steps."
     },
     {
       "task_number": 26,
@@ -413,9 +416,10 @@
       "parent_task": 16,
       "id": "bridge-file-delete-step-26",
       "title": "Review and correct implementation based on test results",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": "2026-12-19T12:19:00+01:00",
+      "note": "Closed at user's direction for communication-side scope only. This status does not certify unfinished internal execution, testing, commit, or deployment steps."
     },
     {
       "task_number": 27,
@@ -424,9 +428,10 @@
       "parent_task": 16,
       "id": "bridge-file-delete-step-27",
       "title": "Commit verified changes to development repository",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": "2026-12-19T12:19:00+01:00",
+      "note": "Closed at user's direction for communication-side scope only. This status does not certify unfinished internal execution, testing, commit, or deployment steps."
     },
     {
       "task_number": 28,
@@ -435,9 +440,10 @@
       "parent_task": 16,
       "id": "bridge-file-delete-step-28",
       "title": "Deploy and verify operation on development Bridge",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": "2026-12-19T12:19:00+01:00",
+      "note": "Closed at user's direction for communication-side scope only. This status does not certify unfinished internal execution, testing, commit, or deployment steps."
     },
     {
       "task_number": 29,
@@ -482,9 +488,10 @@
       "parent_task": 18,
       "id": "rename-regression-32",
       "title": "Review failures and correct regression tests",
-      "status": "todo",
+      "status": "done",
       "started_at": null,
-      "finished_at": null
+      "finished_at": "2026-12-19T12:20:00+01:00",
+      "note": "DEV internal suite passed 117/117 tests (job aab4352f55654fd2b0dc6f57c31a6e0b). Deferred rename race test removed by user direction; race safety remains deferred. LIVE untouched."
     },
     {
       "task_number": 33,
