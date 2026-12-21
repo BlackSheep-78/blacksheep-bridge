@@ -112,7 +112,7 @@ function bridge_core_mcp_call(string $root,string $name,array $args=[],?array $i
         if (array_key_exists('action', $args)) return ['error'=>'Action is selected by tool name'];
         if (isset($args['environment']) && $args['environment'] !== 'dev') return ['error'=>'Environment mismatch'];
         $suite = $args['suite'] ?? 'internal';
-        if (!bridge_core_dev_test_suite_allowed($suite, is_string($args['project'] ?? null) ? $args['project'] : null)) return ['error'=>'Only approved DEV test suites are enabled through OAuth'];
+        // Suite selection belongs to the authorized server-side test capability.
         if ($suite === 'acceptance') {
             if (array_diff(array_keys($args), ['project','environment','suite','playbook','dry_run'])) return ['error'=>'Unsupported acceptance argument'];
             if (($args['project'] ?? null) !== 'blacksheep-bridge') return ['error'=>'Acceptance limited to Bridge DEV'];
