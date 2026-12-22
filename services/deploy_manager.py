@@ -76,7 +76,7 @@ class Manager:
     def git_at(self, repo, *args):
         env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_CONFIG_NOSYSTEM='1')
         p = subprocess.run([shutil.which('git') or '/usr/bin/git', '--literal-pathspecs', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgsign=false', '-C', str(repo), *args],
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90, env=env)
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace', timeout=90, env=env)
         if p.returncode:
             raise RuntimeError(p.stderr[-2000:] or 'Git command failed')
         return p.stdout.strip()
@@ -353,9 +353,9 @@ class Manager:
         if review['truncated']: raise ValueError('Diff too large; select fewer files for review')
         prior=[p for p in self.git('diff','--cached','--name-only','-z').split('\0') if p]
         if any(p not in paths for p in prior): raise ValueError('Other staged files exist; commit refused')
-        author=request.get('author') or self.config.get('git_author')
-        if not isinstance(author,dict) or not all(isinstance(author.get(k),str) and author[k] and len(author[k])<=200 and not any(ord(c)<32 for c in author[k]) for k in ('name','email')):
-            raise ValueError('Provide author.name and author.email for this commit')
+        author=request.get('author')
+        if author is not None and (not isinstance(author,dict) or not all(isinstance(author.get(k),str) and author[k] and len(author[k])<=200 and not any(ord(c)<32 for c in author[k]) for k in ('name','email'))):
+            raise ValueError('Invalid optional Git author override')
         # Force-stage only explicitly reviewed, ordinary files; never directories or symlinks.
         for path in paths:
             parts(path)
@@ -382,8 +382,11 @@ class Manager:
         if any(index.get(path)!=review['file_blobs'][path] for path in paths):
             raise ValueError('Files changed while staging; commit refused, inspect diff')
         if self.git('rev-parse','HEAD')!=request['expected_head']: raise ValueError('HEAD changed before commit')
-        self.git('-c','user.name='+author['name'],'-c','user.email='+author['email'],
-                 'commit','-m',request['message'])
+        if author:
+            self.git('-c','user.name='+author['name'],'-c','user.email='+author['email'],
+                     'commit','-m',request['message'])
+        else:
+            self.git('commit','-m',request['message'])
         job['commit']=self.git('rev-parse','HEAD')
 
     def acceptance_request(self, data):
