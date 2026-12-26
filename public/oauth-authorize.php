@@ -120,6 +120,9 @@ try {
             'subject' => $identity['sub'], 'csrf' => bin2hex(random_bytes(24)),
             'created' => time(),
         ];
+        if (bridge_oauth_refresh_enabled() && ($pending['scope'] ?? '') === BRIDGE_OAUTH_REFRESH_SCOPE) {
+            $_SESSION['bridge_consent']['scope'] = BRIDGE_OAUTH_REFRESH_SCOPE;
+        }
         header('Location: ' . $callback . '?consent=1', true, 303);
         exit;
     }
@@ -131,8 +134,9 @@ try {
             fail_auth(400, 'Invalid consent');
         }
         if (parse_url($pending['redirect'], PHP_URL_FRAGMENT) !== null) fail_auth(400, 'Invalid redirect');
+        $scope = bridge_oauth_refresh_enabled() ? ($pending['scope'] ?? '') : '';
         $code = bridge_oauth_issue_code(bridge_oauth_db(), $pending['client'],
-            $pending['redirect'], $pending['challenge'], $pending['subject']);
+            $pending['redirect'], $pending['challenge'], $pending['subject'], $scope);
         $separator = str_contains($pending['redirect'], '?') ? '&' : '?';
         header('Location: ' . $pending['redirect'] . $separator .
             http_build_query(['code' => $code, 'state' => $pending['state']]), true, 303);
@@ -143,8 +147,12 @@ try {
         if (!is_array($pending) || $pending['created'] + 600 < time()) fail_auth(400, 'Consent expired');
         header('Content-Type: text/html; charset=utf-8');
         $csrf = htmlspecialchars($pending['csrf'], ENT_QUOTES, 'UTF-8');
+        $offlineNotice = bridge_oauth_refresh_enabled() && ($pending['scope'] ?? '') === BRIDGE_OAUTH_REFRESH_SCOPE
+            ? '<p>Allow ChatGPT to renew this Bridge connection automatically for up to 30 days, without asking you to sign in again each hour?</p>'
+            : '';
         echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authorize Black Sheep Bridge</title>'
             .'<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;background:#f4f6f9;color:#17212f;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}.panel{width:100%;max-width:440px;background:#fff;border:1px solid #dbe1e8;border-radius:18px;padding:clamp(24px,6vw,40px);box-shadow:0 12px 40px #17212f12}h1{font-size:clamp(24px,6vw,30px);line-height:1.2;margin:0 0 18px}p{margin:0 0 28px;color:#475569}button{display:block;width:100%;min-height:54px;border:0;border-radius:12px;background:#174ea6;color:#fff;font:600 17px system-ui,sans-serif;cursor:pointer}button:focus-visible{outline:3px solid #f59e0b;outline-offset:3px}button:hover{background:#123d83}@media(max-width:360px){body{padding:12px}.panel{padding:24px 20px}}</style></head><body><main class="panel"><h1>Authorize Black Sheep Bridge</h1><p>Allow the configured ChatGPT client to access Bridge tools as your account?</p>'
+            .$offlineNotice
             .'<form method="post"><input type="hidden" name="action" value="approve">'
             .'<input type="hidden" name="csrf" value="'.$csrf.'"><button type="submit">Allow access</button></form></main></body></html>';
         exit;
@@ -158,12 +166,20 @@ try {
         !bridge_oauth_validate_redirect($_GET['redirect_uri']) ||
         !preg_match('/^[A-Za-z0-9_-]{43}$/D', $_GET['code_challenge']) ||
         strlen($_GET['state']) < 8 || strlen($_GET['state']) > 512) fail_auth(400, 'Invalid OAuth request');
+    $scope = '';
+    if (bridge_oauth_refresh_enabled()) {
+        $scope = bridge_oauth_refresh_scope($_GET['scope'] ?? null);
+        if ($scope === null) fail_auth(400, 'Unsupported OAuth scope');
+    }
     $googleState = bridge_oauth_random_token();
     $_SESSION['google_pending'] = [
         'google_state' => $googleState, 'created' => time(),
         'client' => $_GET['client_id'], 'redirect' => $_GET['redirect_uri'],
         'challenge' => $_GET['code_challenge'], 'state' => $_GET['state'],
     ];
+    if ($scope === BRIDGE_OAUTH_REFRESH_SCOPE) {
+        $_SESSION['google_pending']['scope'] = $scope;
+    }
     session_write_close();
     header('Location: https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
         'response_type' => 'code', 'client_id' => $googleClient,

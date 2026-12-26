@@ -9,7 +9,7 @@ if (!$issuer || !filter_var($issuer, FILTER_VALIDATE_URL) || parse_url($issuer, 
     exit;
 }
 $issuer = rtrim($issuer, '/');
-echo json_encode([
+$metadata = [
     'issuer'=>$issuer,
     'authorization_endpoint'=>$issuer.'/oauth/authorize',
     'token_endpoint'=>$issuer.'/oauth/token',
@@ -17,4 +17,9 @@ echo json_encode([
     'grant_types_supported'=>['authorization_code'],
     'code_challenge_methods_supported'=>['S256'],
     'token_endpoint_auth_methods_supported'=>['none'],
-], JSON_UNESCAPED_SLASHES);
+];
+if (getenv('BRIDGE_OAUTH_REFRESH_ENABLED') === '1') {
+    $metadata['grant_types_supported'][] = 'refresh_token';
+    $metadata['scopes_supported'] = ['offline_access'];
+}
+echo json_encode($metadata, JSON_UNESCAPED_SLASHES);

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/oauth_pkce.php';
+require_once __DIR__ . '/oauth_refresh.php';
 
 /** Dedicated MySQL database and least-privilege credentials, configured outside Git. */
 function bridge_oauth_db(): PDO {
@@ -24,14 +25,31 @@ function bridge_oauth_db(): PDO {
     );
 }
 
-function bridge_oauth_issue_code(PDO $db, string $client, string $redirect, string $challenge, string $subject): string {
+function bridge_oauth_issue_code(PDO $db, string $client, string $redirect, string $challenge, string $subject, string $scope = ''): string {
     if (!bridge_oauth_validate_redirect($redirect) || !preg_match('/^[A-Za-z0-9_-]{43}$/D', $challenge)) {
         throw new InvalidArgumentException('Invalid authorization request');
     }
     $code = bridge_oauth_random_token();
-    $stmt = $db->prepare('INSERT INTO oauth_codes (code_hash, client_id, redirect_uri, challenge, subject, expires_at) VALUES (?, ?, ?, ?, ?, ?)');
-    $stmt->execute([hash('sha256', $code), $client, $redirect, $challenge, $subject, time() + 300]);
-    return $code;
+    $codeHash = hash('sha256', $code);
+    $persistScope = bridge_oauth_refresh_enabled() && $scope !== '';
+    if ($persistScope && $scope !== BRIDGE_OAUTH_REFRESH_SCOPE) {
+        throw new InvalidArgumentException('Unsupported authorization scope');
+    }
+    // With refresh disabled or unrequested, retain the original one-row code issuance.
+    if ($persistScope) $db->beginTransaction();
+    try {
+        $stmt = $db->prepare('INSERT INTO oauth_codes (code_hash, client_id, redirect_uri, challenge, subject, expires_at) VALUES (?, ?, ?, ?, ?, ?)');
+        $stmt->execute([$codeHash, $client, $redirect, $challenge, $subject, time() + 300]);
+        if ($persistScope) {
+            $stmt = $db->prepare('INSERT INTO oauth_code_scopes (code_hash, scope) VALUES (?, ?)');
+            $stmt->execute([$codeHash, $scope]);
+            $db->commit();
+        }
+        return $code;
+    } catch (Throwable $e) {
+        if ($persistScope && $db->inTransaction()) $db->rollBack();
+        throw $e;
+    }
 }
 
 function bridge_oauth_exchange(PDO $db, string $code, string $client, string $redirect, string $verifier): ?array {
@@ -51,13 +69,32 @@ function bridge_oauth_exchange(PDO $db, string $code, string $client, string $re
             $db->rollBack();
             return null;
         }
+        $scope = '';
+        if (bridge_oauth_refresh_enabled()) {
+            $stmt = $db->prepare('SELECT scope FROM oauth_code_scopes WHERE code_hash = ?');
+            $stmt->execute([$codeHash]);
+            $scopeRow = $stmt->fetch();
+            if ($scopeRow) {
+                if ($scopeRow['scope'] !== BRIDGE_OAUTH_REFRESH_SCOPE) {
+                    throw new RuntimeException('Invalid recorded authorization scope');
+                }
+                $scope = $scopeRow['scope'];
+                $stmt = $db->prepare('DELETE FROM oauth_code_scopes WHERE code_hash = ?');
+                $stmt->execute([$codeHash]);
+            }
+        }
         $stmt = $db->prepare('DELETE FROM oauth_codes WHERE code_hash = ?');
         $stmt->execute([$codeHash]);
         $token = bridge_oauth_random_token();
+        $accessHash = hash('sha256', $token);
         $stmt = $db->prepare('INSERT INTO oauth_tokens (token_hash, client_id, subject, expires_at) VALUES (?, ?, ?, ?)');
-        $stmt->execute([hash('sha256', $token), $client, $row['subject'], time() + 3600]);
+        $stmt->execute([$accessHash, $client, $row['subject'], time() + 3600]);
+        $response = ['access_token' => $token, 'token_type' => 'Bearer', 'expires_in' => 3600];
+        if ($scope === BRIDGE_OAUTH_REFRESH_SCOPE) {
+            $response += bridge_oauth_refresh_new_family($db, $client, $row['subject'], $accessHash);
+        }
         $db->commit();
-        return ['access_token' => $token, 'token_type' => 'Bearer', 'expires_in' => 3600];
+        return $response;
     } catch (Throwable $e) {
         if ($db->inTransaction()) $db->rollBack();
         throw $e;
